@@ -31,8 +31,23 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Install backend test dependencies
+        run: npm ci --prefix functions
+
       - name: Test
         run: npm test
+
+      - name: Setup Java for Firestore emulator
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Install Firebase test tools
+        run: npm install --global firebase-tools@15.29.0
+
+      - name: Test security rules and account operations
+        run: npm run test:seguridad
 
       - name: Build
         run: npm run build

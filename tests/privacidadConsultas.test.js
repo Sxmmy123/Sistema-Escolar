@@ -14,6 +14,17 @@ import { firestore } from "../src/firebase/client.js";
 import { icons } from "../src/ui/icons.js";
 import { authEmailForLogin } from "../src/services/users.js";
 
+test("el servidor local escucha solo en este equipo y Pages exige las pruebas de seguridad", () => {
+  const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+  const workflow = readFileSync(new URL("../.github/workflows/deploy.yml", import.meta.url), "utf8");
+  assert.match(pkg.scripts.dev, /--host 127\.0\.0\.1/);
+  assert.match(pkg.scripts.preview, /--host 127\.0\.0\.1/);
+  assert.match(pkg.scripts["test:seguridad"], /--project demo-sistema-seguridad/);
+  assert.match(workflow, /npm ci --prefix functions/);
+  assert.ok(workflow.indexOf("run: npm run test:seguridad") < workflow.indexOf("run: npm run build"));
+  assert.match(workflow, /firebase-tools@15\.29\.0/);
+});
+
 function accessFixture(profile = { rol: "docente", activo: true }) {
   const documents = new Map([["indice_accesos/yola000", { uid: "yola", authEmail: "privado@example.test" }], ["usuarios/yola", profile]]);
   const sent = [], passwords = [];

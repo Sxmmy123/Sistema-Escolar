@@ -6,10 +6,17 @@ import { getTeacherScheduleCacheMeta, getTeacherScheduleRows, getTeacherStudents
 import { findSubject } from "../../data/catalog.js";
 import { activityEvaluationLabel, activityPointsLabel, sortStudentsByName } from "./ComunDocente.js";
 import { gestionActual } from "../../services/rutasFirestore.js";
+import { auth } from "../../firebase/client.js";
+import { completarListaAsistencia } from "../../services/finalizarAsistencia.js";
+import { conLimiteCargaDocente, mostrarErrorCargaDocente } from "./CargaVistaDocente.js";
+
+const attendanceRequests = new WeakMap();
+const statusLabel = (state) => state ? attendanceLabel(state) : "Sin registrar";
+const statusTone = (state) => state ? attendanceTone(state) : "border-slate-200 bg-slate-50 text-slate-500";
 
 export function guidedAttendanceModal(course, students, attendanceMap) {
   const guidedStudent = students[teacherState.guidedIndex] || null;
-  const guidedState = guidedStudent ? (attendanceMap[guidedStudent.id]?.estado || "falta") : "falta";
+  const guidedState = guidedStudent ? (attendanceMap[guidedStudent.id]?.estado || "") : "";
   return `
     <div class="fixed inset-0 z-50 ${teacherState.attendanceMode === "guia" ? "flex" : "hidden"} justify-center bg-slate-950/60" data-guided-modal>
       <section class="w-full max-w-2xl rounded-[2rem] bg-white shadow-2xl" role="dialog" aria-modal="true" aria-labelledby="guided-attendance-title">
@@ -28,7 +35,7 @@ export function guidedAttendanceModal(course, students, attendanceMap) {
               <p class="text-xs font-black uppercase tracking-[.18em] text-slate-400">Alumno ${teacherState.guidedIndex + 1} de ${students.length}</p>
               <div class="mx-auto mt-3 grid h-16 w-16 place-items-center rounded-2xl bg-school-sky text-2xl font-black text-school-navy">${teacherState.guidedIndex + 1}</div>
               <h4 class="mt-4 text-2xl font-black text-slate-900">${escapeHtml(guidedStudent.nombre)}</h4>
-              <p class="mt-2 text-sm font-black text-slate-500">Actual: ${attendanceLabel(guidedState)} (${attendanceShort(guidedState)})</p>
+              <p class="mt-2 text-sm font-black text-slate-500">Actual: ${statusLabel(guidedState)}${guidedState ? ` (${attendanceShort(guidedState)})` : ""}</p>
             </div>
 
             <div class="mt-5 grid grid-cols-2 gap-3">
@@ -54,10 +61,18 @@ export function guidedAttendanceModal(course, students, attendanceMap) {
   `;
 }
 
-export async function renderAttendance(context) {
+export async function renderAttendance(context, loaders = {}) {
   const container = document.querySelector("[data-teacher-attendance]");
   if (!container) return;
   if (teacherState.attendanceDate.slice(0, 4) !== gestionActual()) teacherState.attendanceDate = `${gestionActual()}-01-01`;
+  const request = {}, term = teacherState.trimesterId, date = teacherState.attendanceDate;
+  attendanceRequests.set(container, request);
+  const current = () => attendanceRequests.get(container) === request && document.querySelector("[data-teacher-attendance]") === container && teacherState.trimesterId === term && teacherState.attendanceDate === date;
+  try { await conLimiteCargaDocente(renderAttendanceContent(context, container, current, loaders), loaders.timeoutMs); }
+  catch (error) { if (current()) { attendanceRequests.delete(container); mostrarErrorCargaDocente(container, error, () => renderAttendance(context, loaders)); } }
+}
+
+async function renderAttendanceContent(context, container, isCurrent, loaders) {
   if (!context.courses.length) {
     container.innerHTML = emptyState("Sin cursos asignados", "Admin debe asignarte al menos un curso antes de tomar asistencia.");
     return;
@@ -83,6 +98,7 @@ export async function renderAttendance(context) {
     }
   }
 
+  if (!isCurrent()) return;
   if (attendanceCourses.length && !attendanceCourses.some((item) => item.id === teacherState.selectedCourseId)) {
     teacherState.selectedCourseId = attendanceCourses[0].id;
     sessionStorage.setItem("docenteCursoId", teacherState.selectedCourseId);
@@ -153,16 +169,18 @@ export async function renderAttendance(context) {
   }
 
   const [studentsRaw, attendanceMap] = await Promise.all([
-    getTeacherStudents(course.id),
-    listAttendanceForCourseDate(course.id, teacherState.attendanceDate, teacherState.trimesterId)
+    (loaders.students || getTeacherStudents)(course.id),
+    (loaders.attendance || listAttendanceForCourseDate)(course.id, teacherState.attendanceDate, teacherState.trimesterId)
   ]);
+  if (!isCurrent()) return;
   const students = sortStudentsByName(studentsRaw);
 
   const totals = attendanceStates.reduce((acc, state) => ({ ...acc, [state.id]: 0 }), {});
   students.forEach((student) => {
-    const estado = attendanceMap[student.id]?.estado || "falta";
-    totals[estado] = (totals[estado] || 0) + 1;
+    const estado = attendanceMap[student.id]?.estado;
+    if (estado) totals[estado] = (totals[estado] || 0) + 1;
   });
+  const pendingCount = students.filter((student) => !attendanceMap[student.id]?.estado).length;
   if (teacherState.guidedIndex >= students.length) teacherState.guidedIndex = Math.max(students.length - 1, 0);
   if (!students.some((student) => student.id === teacherState.selectedAttendanceStudentId)) teacherState.selectedAttendanceStudentId = "";
   if (!students.some((student) => student.id === teacherState.attendanceModalStudentId)) teacherState.attendanceModalStudentId = "";
@@ -250,11 +268,13 @@ export async function renderAttendance(context) {
       </div>
       <div class="flex flex-wrap gap-1.5 px-4 py-3">
         ${attendanceStates.map((state) => `<span class="rounded-full border px-2.5 py-1 text-[11px] font-black sm:text-xs ${state.tone}">${state.label}: ${totals[state.id] || 0}</span>`).join("")}
+        <span class="rounded-full border border-slate-200 px-2.5 py-1 text-xs text-slate-500">Sin registrar: ${pendingCount}</span>
+        <button type="button" data-finish-attendance ${!pendingCount ? "disabled" : ""} class="ml-auto inline-flex items-center gap-2 rounded-lg bg-school-green px-3 py-2 text-sm font-semibold text-white disabled:opacity-50">${icon("clipboard-check", "h-4 w-4")}Finalizar lista</button>
       </div>
       <div class="space-y-1 p-2.5 pt-0">
         ${students.map((student, index) => {
           const record = attendanceMap[student.id] || {};
-          const estado = record.estado || "falta";
+          const estado = record.estado || "";
           return `
             <article class="overflow-hidden rounded-xl border border-slate-200 bg-white transition hover:border-school-navy/40 hover:shadow-soft" data-attendance-card="${student.id}">
               <button type="button" class="flex w-full items-center gap-2 px-2.5 py-1.5 text-left" data-attendance-open="${student.id}">
@@ -262,7 +282,7 @@ export async function renderAttendance(context) {
                 <span class="min-w-0 flex-1">
                   <span class="block truncate text-sm font-semibold text-slate-900 sm:text-[15px]">${escapeHtml(student.nombre)}</span>
                 </span>
-                <span class="rounded-full border px-3 py-1.5 text-xs font-black ${attendanceTone(estado)}">${attendanceLabel(estado)}</span>
+                <span class="rounded-full border px-3 py-1.5 text-xs font-black ${statusTone(estado)}">${statusLabel(estado)}</span>
                 <span class="text-school-navy">${icon("chevron-right", "h-4 w-4")}</span>
               </button>
               ${teacherState.attendanceModalStudentId === student.id ? `
@@ -297,8 +317,31 @@ export async function renderAttendance(context) {
       </div>
       <div class="hidden" data-attendance-modal></div>
       ${guidedAttendanceModal(course, students, attendanceMap)}
+      <dialog data-finish-attendance-dialog class="w-[calc(100%-2rem)] max-w-md rounded-lg border border-slate-200 bg-white p-5 text-slate-900 shadow-xl backdrop:bg-slate-950/50"><h2 class="text-base font-semibold">Finalizar lista de asistencia</h2><p class="mt-3 text-sm">${pendingCount} alumno(s) sin registrar se guardaran como falta. Las marcas y observaciones existentes se conservaran.</p><p class="mt-2 text-sm text-slate-600">${escapeHtml(course.nombre)} · ${escapeHtml(teacherState.attendanceDate)} · ${escapeHtml(selectedTrimester().label)}</p><p class="mt-2 text-sm text-red-700" data-finish-attendance-error role="status"></p><footer class="mt-4 flex justify-end gap-2"><button type="button" data-finish-attendance-cancel class="rounded-lg border border-slate-200 px-3 py-2">Cancelar</button><button type="button" data-finish-attendance-confirm class="rounded-lg bg-school-green px-3 py-2 font-semibold text-white">Confirmar faltas</button></footer></dialog>
     </div>
   `;
+
+  const finishDialog = container.querySelector("[data-finish-attendance-dialog]");
+  let finishing = false;
+  finishDialog?.addEventListener("cancel", (event) => { if (finishing) event.preventDefault(); });
+  container.querySelector("[data-finish-attendance]")?.addEventListener("click", () => finishDialog.showModal());
+  container.querySelector("[data-finish-attendance-cancel]")?.addEventListener("click", () => finishDialog.close());
+  container.querySelector("[data-finish-attendance-confirm]")?.addEventListener("click", async () => {
+    const date = teacherState.attendanceDate, term = teacherState.trimesterId, uid = auth.currentUser?.uid;
+    if (finishing) return;
+    finishing = true;
+    const controls = finishDialog.querySelectorAll("button");
+    controls.forEach((button) => { button.disabled = true; });
+    try {
+      await completarListaAsistencia({ students, read: () => listAttendanceForCourseDate(course.id, date, term), save: (student) => saveAttendance({ course, student, fecha: date, trimestreId: term, estado: "falta", onlyIfMissing: true }), isCurrent: () => auth.currentUser?.uid === uid && isCurrent() });
+      finishDialog.close();
+      await renderAttendance(context);
+    } catch (error) {
+      const message = finishDialog.querySelector("[data-finish-attendance-error]");
+      if (message) message.textContent = error.message || "No se pudo finalizar. Las marcas guardadas se conservan; puedes reintentar.";
+      controls.forEach((button) => { button.disabled = false; });
+    } finally { finishing = false; }
+  });
 
   container.querySelector("[data-attendance-date]")?.addEventListener("change", (event) => {
     teacherState.attendanceDate = event.target.value || todayIso();

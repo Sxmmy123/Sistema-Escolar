@@ -11,6 +11,7 @@ import { renderBulletin } from "./BoletinDocente.js";
 import { renderSummary } from "./ResumenAsistenciaDocente.js";
 import { renderTeacherSchedule } from "./HorarioDocente.js";
 import { renderDashboard } from "./PanelDocente.js";
+import { conLimiteCargaDocente, mostrarErrorCargaDocente } from "./CargaVistaDocente.js";
 
 function focusTeacherNotification(route) {
   const focus = teacherState.notificationFocus;
@@ -56,6 +57,19 @@ function renderCourseTabs(context, onSelect) {
 }
 
 async function renderRoute(route) {
+  const root = document.querySelector("[data-teacher-page]"), uid = teacherState.context?.uid;
+  try { await renderRouteContent(route); }
+  catch (error) {
+    if (document.querySelector("[data-teacher-page]") === root && teacherState.context?.uid === uid) showTeacherLoadError(route, error, () => renderRoute(route));
+  }
+}
+
+export function showTeacherLoadError(route, error, retry) {
+  const root = document.querySelector("[data-teacher-page]") || document.querySelector("[data-teacher-today]");
+  mostrarErrorCargaDocente(root, error, retry);
+}
+
+async function renderRouteContent(route) {
   const context = teacherState.context;
   renderCourseTabs(context, () => renderRoute(route));
   if (!puedeRegistrarTrimestre(context, teacherState.trimesterId) && !["/docente/boletin", "/docente/horario", "/docente/resumen"].includes(route)) {
@@ -78,9 +92,12 @@ async function renderRoute(route) {
 
 export async function bindDocentePages(route) {
   if (!route.startsWith("/docente")) return;
+  const viewRoot = document.querySelector("[data-teacher-ui]");
+  const current = () => document.querySelector("[data-teacher-ui]") === viewRoot;
 
   try {
-    const context = await getTeacherContext();
+    const context = await conLimiteCargaDocente(getTeacherContext());
+    if (!current()) return;
     teacherState.context = context;
     loadSavedTrimester(context);
     const root = document.querySelector("[data-teacher-ui]");
@@ -100,8 +117,9 @@ export async function bindDocentePages(route) {
       await renderRoute(route);
     }
   } catch (error) {
+    if (!current()) return;
     console.error("No se pudo cargar docente", error);
-    setHtml("[data-teacher-today]", emptyState("No se pudo cargar docente", error.message || "Revisa la conexion y los permisos de Firebase."));
+    showTeacherLoadError(route, error, () => bindDocentePages(route));
     setHtml("[data-teacher-page-status]", "Error de carga");
   }
 }

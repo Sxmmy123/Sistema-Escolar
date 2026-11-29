@@ -40,5 +40,6 @@ export function AsistenciaInicial(state) {
       const status = estadoAlumno(records, student.id), open = state.attendanceStudentId === student.id;
       return `<article class="initial-attendance-card"><button type="button" class="initial-attendance-open" data-initial-attendance-open="${e(student.id)}" aria-expanded="${open}" ${state.busy ? "disabled" : ""}><span class="initial-attendance-number">${index + 1}</span><span class="initial-attendance-name">${e(student.nombre)}</span><span class="initial-attendance-badge ${status.id}">${status.label}</span>${icon(open ? "chevron-down" : "chevron-right")}</button>${open ? `<div class="initial-attendance-editor">${opciones(state, student, records)}${observacion(state, student, records)}${state.attendanceSavingId === student.id ? `<span class="initial-auto-status" role="status">${icon("refresh-cw")}Guardando...</span>` : ""}</div>` : ""}</article>`;
     }).join("")}</div>`;
-  return paginaInicial(state, "Asistencia", content, `${controlFechaInicial(state)}${modes}`);
+  const finish = `<button type="button" class="initial-button is-primary" data-initial-attendance-finish ${!ready || !totals?.sinRegistro || state.busy || !puedeRegistrarInicial(state) ? "disabled" : ""}>${icon("clipboard-check")}Finalizar lista</button>`;
+  return paginaInicial(state, "Asistencia", content, `${controlFechaInicial(state)}${modes}${finish}`);
 }

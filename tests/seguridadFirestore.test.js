@@ -25,6 +25,7 @@ import { ADMIN_USER } from "../src/firebase/config.js";
 import { changeOwnPassword } from "../src/services/accountSettings.js";
 import { schoolAccess } from "../functions/access-core.js";
 import { listAudit } from "../src/services/auditData.js";
+import { cargarSeguimientoDirectorInicial } from "../src/services/directorInicial.js";
 
 const projectId = "demo-sistema-seguridad";
 const firestoreHost = process.env.FIRESTORE_EMULATOR_HOST || "";
@@ -172,6 +173,43 @@ test("sin autenticacion no se leen contrasenas, alumnos, asistencias, actividade
   await denied(get(student, "indice_accesos", "docente-a"));
   assert.equal((await get(teacher, "indice_accesos", "docente-a")).data().authEmail, "docente-a@demo.test");
   await denied(getDocs(col(anonymous, "indice_accesos")));
+});
+
+test("finalizar asistencia crea solo marcas ausentes y conserva una marca concurrente", async () => {
+  const sourceRef = ref(teacher, "asistencias", "finalizar-seguro"), periodRef = doc(periodosCurso(teacher.firestore, "cuarto_a"), "t2");
+  const guardar = crearGuardadoConPeriodo();
+  const request = { db: teacher.firestore, uid: "docente-a", year: "2026", courseId: "cuarto_a", termId: "t2", kind: "asistencia", sourceRef, periodRef, payload: attendance({ fecha: "2026-09-21", estado: "falta" }), onlyIfMissing: true };
+  try {
+    const first = await guardar(request);
+    assert.equal(first.created, true);
+    await setDoc(ref(teacher, "asistencias", "finalizar-seguro"), attendance({ fecha: "2026-09-21", estado: "atraso", observacion: "Llego tarde" }));
+    const second = await guardar(request);
+    assert.equal(second.created, false);
+    assert.equal(second.data.estado, "atraso");
+    assert.equal(second.data.observacion, "Llego tarde");
+    await denied(get(teacherB, "asistencias", "finalizar-seguro"));
+    await denied(get(student, "asistencias", "asistencia-b"));
+  } finally { await deleteDoc(ref(admin, "asistencias", "finalizar-seguro")); }
+});
+
+test("Direccion consulta registros cualitativos por curso y trimestre sin darlos a alumnos", async () => {
+  const uid = "autor-inicial-qa", author = client("autor-inicial-qa", uid), pupilId = "inicial-qa";
+  await setDoc(ref(admin, "usuarios", uid), { rol: "docente", activo: true });
+  await setDoc(ref(admin, "asignaciones", uid), { cursos: { inicial: { materias: [] } } });
+  await registrarAlumno({ id: pupilId, cursoId: "inicial" });
+  const context = { uid, gestionId: "2026", courses: [findCourse("inicial")] }, clients = { db: author.firestore, authClient: { currentUser: { uid } } };
+  const records = [{ id: `${uid}_direccion-ser`, tipo: "observacion", dimension: "ser", materiaId: "artes_plasticas", criterio: "Comparte materiales", valoracion: "logrado", descripcion: "Comparte sus materiales" }, { id: `${uid}_informe_inicial_t1_${pupilId}`, tipo: "informe", aprobado: true, origen: "docente", fuentesFirma: "1-abcd", descripcion: "Participa con confianza" }];
+  for (const row of records) await guardarRegistroInicial(context, { ...row, alumnoId: pupilId, cursoId: "inicial", trimestreId: "t1" }, clients);
+  try {
+    const rows = await cargarSeguimientoDirectorInicial("inicial", "t1", { db: director.firestore, authClient: { currentUser: { uid: "director-a" } }, students: async () => [{ id: "inicial-qa", nombre: "Prueba", cursoId: "inicial" }] });
+    assert.equal(rows[0].groups.ser.length, 1);
+    assert.equal(rows[0].groups.informe.length, 1);
+    await denied(get(student, "registros_inicial", records[0].id));
+    await denied(get(anonymous, "registros_inicial", records[0].id));
+  } finally {
+    for (const row of records) await deleteDoc(ref(admin, "registros_inicial", row.id));
+    for (const [group, id] of [["usuarios", uid], ["asignaciones", uid], ["alumnos", pupilId], ["matriculas", pupilId]]) await deleteDoc(ref(admin, group, id));
+  }
 });
 
 test("el alumno solo lee su registro, sus notas y asistencias y las actividades de su curso", async () => {

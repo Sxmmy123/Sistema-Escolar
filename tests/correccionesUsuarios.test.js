@@ -4,6 +4,7 @@ import vm from "node:vm";
 import { readFile } from "node:fs/promises";
 import { isMainAdmin } from "../src/services/authSession.js";
 import { ADMIN_USER } from "../src/firebase/config.js";
+import { conLimiteCargaDocente, mostrarErrorCargaDocente } from "../src/modules/docente/CargaVistaDocente.js";
 
 const previousStorage = Object.getOwnPropertyDescriptor(globalThis, "sessionStorage");
 globalThis.sessionStorage = { getItem: () => null, setItem() {} };
@@ -48,7 +49,7 @@ test("remarcar asistencia sin comentario conserva la observacion; vaciarla expre
     getTeacherContext: async () => ({ profile: { nombre: "Aracely" } }), auth: { currentUser: {} }, nombreDocenteAsistencia: (name) => name,
     attendanceDocId: () => "asistencia-a", serverTimestamp: () => "ahora", documentoGestion: () => ({}), doc() {}, periodosCurso() {}, firestore: {},
     guardarConPeriodoCurso: async ({ payload }) => { stored = { ...stored, ...payload }; }, getDoc: async () => ({ data: () => stored }),
-    sincronizarAsistenciaCalificar() {}, announceAlertDataChange() {}, safeAudit() {}
+    upsertTeacherAttendanceSnapshot() {}, sincronizarAsistenciaCalificar() {}, announceAlertDataChange() {}, safeAudit() {}
   });
   const input = { course: { id: "cuarto_a", nombre: "Cuarto A" }, student: { id: "a", nombre: "Ana" }, fecha: "2026-03-10", estado: "presente" };
   const result = await save(input);
@@ -66,6 +67,7 @@ test("editar una actividad de otro dia mantiene el curso original", async () => 
   const container = { innerHTML: "", querySelectorAll: () => [], querySelector: () => null };
   const render = vm.runInNewContext(`${agenda}; renderTasks`, {
     ...utilities, ...academic, ...common, ...catalog,
+    conLimiteCargaDocente, mostrarErrorCargaDocente,
     teacherState: state, selectedCourse: () => courses[1], selectedTrimester: () => ({ label: "1er trimestre" }),
     todayIso: () => "2026-10-26", gestionActual: () => "2026", icon: () => "", refreshIcons() {},
     listActivities: async (id) => id === task.cursoId ? [task] : [],

@@ -433,6 +433,18 @@ export function upsertTeacherNotesSnapshotGrade(context, activity, grade) {
   }, cache.updatedAt);
 }
 
+export function upsertTeacherAttendanceSnapshot(context, record) {
+  if (!record?.cursoId || !record.alumnoId || !record.fecha || !record.trimestreId) return;
+  for (const [type, field] of [["notas", "attendanceRows"], ["resumen_asistencia", "records"]]) {
+    const cache = readTeacherDataCache(context, type, record.cursoId, record.trimestreId);
+    if (!cache?.data) continue;
+    const previous = cache.data[field] || [];
+    const rows = previous.filter((item) => !(item.alumnoId === record.alumnoId && item.fecha === record.fecha));
+    rows.push({ ...record, estado: normalizarEstadoAsistencia(record.estado) });
+    writeTeacherDataCache(context, type, record.cursoId, record.trimestreId, { ...cache.data, [field]: rows }, cache.updatedAt);
+  }
+}
+
 export async function refreshTeacherSummarySnapshot(context, course, trimesterId = "t1") {
   if (!course?.id) return null;
   const revision = revisionCachePrivada();
@@ -515,7 +527,7 @@ export async function listAttendanceForCourse(courseId, trimestreId = "") {
   });
 }
 
-export async function saveAttendance({ course, student, fecha, estado, trimestreId = "t1", observacion }) {
+export async function saveAttendance({ course, student, fecha, estado, trimestreId = "t1", observacion, onlyIfMissing = false }) {
   asegurarRegistroDocente();
   asegurarTrimestreRegistro(trimestreId);
   validarFechaGestion(fecha, gestionActual());
@@ -539,9 +551,11 @@ export async function saveAttendance({ course, student, fecha, estado, trimestre
     updatedAt: serverTimestamp()
   };
   const sourceRef = documentoGestion(firestore, "asistencias", id);
-  await guardarConPeriodoCurso({ db: firestore, uid: currentUid(), year: gestionActual(), courseId: course.id, termId: trimestreId, kind: "asistencia", sourceRef, periodRef: doc(periodosCurso(firestore, course.id), trimestreId), payload, merge: true });
-  const saved = observacion === undefined ? { ...(await getDoc(sourceRef)).data(), id } : { id, ...payload };
+  const result = await guardarConPeriodoCurso({ db: firestore, uid: currentUid(), year: gestionActual(), courseId: course.id, termId: trimestreId, kind: "asistencia", sourceRef, periodRef: doc(periodosCurso(firestore, course.id), trimestreId), payload, merge: true, onlyIfMissing });
+  const saved = onlyIfMissing ? { ...result.data, id } : observacion === undefined ? { ...(await getDoc(sourceRef)).data(), id } : { id, ...payload };
+  upsertTeacherAttendanceSnapshot({ uid: teacherUid }, saved);
   sincronizarAsistenciaCalificar({ uid: currentUid(), gestionId: gestionActual() }, saved);
+  if (onlyIfMissing && !result.created) return saved;
   announceAlertDataChange();
   safeAudit({
     tipo: "asistencia",

@@ -4,9 +4,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "vite --host 0.0.0.0",
+    "dev": "vite --host 127.0.0.1",
     "build": "vite build",
-    "preview": "vite preview --host 0.0.0.0",
+    "preview": "vite preview --host 127.0.0.1",
     "test": "node --test tests/clavesTemporales.test.js tests/privacidadConsultas.test.js tests/importacionHistorica.test.js tests/auditoria.test.js tests/calculoAcademico.test.js tests/calcularAlertasDocente.test.js tests/revisionActividad.test.js tests/identidadAlumno.test.js tests/registroAlumnos.test.js tests/tablaAlumnos.test.js tests/accesosAlumnos.test.js tests/estructuraDatos.test.js tests/proteccionActividad.test.js tests/asistenciaCompartida.test.js tests/modulosDocente.test.js tests/gestionEscolar.test.js tests/registroEscolar.test.js tests/inicioRegistroAdmin.test.js tests/informeCursoInicial.test.js tests/cargaPorRol.test.js tests/calificarDocente.test.js tests/directorData.test.js tests/avisosDirector.test.js tests/modalidadDocente.test.js tests/recuperacionContrasena.test.js tests/restablecimientoPagina.test.js tests/docenteInicial.test.js tests/actividadesInicial.test.js tests/relevoDocente.test.js tests/panelAlumno.test.js tests/correccionesUsuarios.test.js tests/cuentaAlumno.test.js tests/restablecerClaveAlumno.test.js tests/tema.test.js tests/multigradoInicial.test.js tests/impresion.test.js tests/cargaDocente.test.js",
     "test:seguridad": "firebase emulators:exec --only auth,firestore --project demo-sistema-seguridad --config firebase.seguridad.test.json \"node --test tests/seguridadFirestore.test.js tests/restablecerClaveAlumno.emulator.test.js\""
   },
@@ -19,6 +19,6 @@
     "autoprefixer": "^10.4.20",
     "postcss": "^8.4.49",
     "tailwindcss": "^3.4.17",
-    "vite": "^5.4.11"
+    "vite": "^7.3.8"
   }
 }

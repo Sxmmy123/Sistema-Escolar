@@ -5,8 +5,31 @@ import { collection, query, queryEqual, where } from "firebase/firestore";
 import { firestore } from "../src/firebase/client.js";
 import { establecerConfiguracion } from "../src/services/rutasFirestore.js";
 import { getDirectorStudentAttendanceWarning } from "../src/services/directorData.js";
+import { organizarSeguimientoDirector, cargarSeguimientoDirectorInicial } from "../src/services/directorInicial.js";
+import { contenidoDirectorInicial } from "../src/modules/director/DirectorInicial.js";
 
 const warning = (id, data) => ({ id, data: () => data });
+
+test("Direccion separa Inicial por curso y trimestre, sin confundir informes pendientes con aprobados", () => {
+  const students = [{ id: "a", nombre: "Ana", cursoId: "inicial" }, { id: "b", nombre: "Bea", cursoId: "preinicial" }];
+  const record = { alumnoId: "a", cursoId: "inicial", trimestreId: "t1", tipo: "actividad", dimension: "ser", descripcion: '<img src=x onerror="alert(1)">' };
+  const rows = organizarSeguimientoDirector({ students, courseId: "inicial", termId: "t1", records: [{ ...record, id: "uno" }, { ...record, id: "otro", trimestreId: "t2" }, { ...record, id: "otro-curso", cursoId: "preinicial" }, { ...record, id: "borrador", tipo: "informe", aprobado: false }, { ...record, id: "aprobado", tipo: "informe", aprobado: true }, { ...record, id: "nota", tipo: "bitacora" }] });
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].groups.ser.length, 1);
+  assert.equal(rows[0].groups.bitacora.length, 1);
+  assert.equal(rows[0].groups.informe.length, 1);
+  const html = contenidoDirectorInicial(rows, { selectedId: "a", category: "ser" });
+  assert.match(html, /&lt;img/);
+  assert.doesNotMatch(html, /<img|textarea|contenteditable|Guardar|Generar/);
+  assert.match(html, /lg:grid-cols/);
+});
+
+test("la consulta cualitativa del director no entrega datos de una sesion anterior", async () => {
+  establecerConfiguracion({ gestionActivaId: "2026", versionModelo: 2 });
+  const authClient = { currentUser: { uid: "director" } };
+  await assert.rejects(cargarSeguimientoDirectorInicial("inicial", "t1", { authClient, students: async () => [], read: async () => { authClient.currentUser = null; return { docs: [] }; } }), /sesion/);
+  await assert.rejects(cargarSeguimientoDirectorInicial("cuarto_a", "t1"), /validos/);
+});
 
 test("los alumnos del director no dependen de la consulta de avisos", async () => {
   const source = await readFile(new URL("../src/services/directorData.js", import.meta.url), "utf8");

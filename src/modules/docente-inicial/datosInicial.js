@@ -104,10 +104,10 @@ export function crearDatosInicial(context, dependencies = {}) {
       merge("activities", activity.cursoId, activity.trimestreId, [result.activity]);
       merge("records", courseId, activity.trimestreId, result.records); return result;
     },
-    async guardarAsistencia(courseId, student, date, term, state, observation) {
+    async guardarAsistencia(courseId, student, date, term, state, observation, onlyIfMissing = false) {
       check(courseId);
       courseId = studentCourse(courseId, student.id);
-      const record = await services.saveAttendance({ course: cursoInicial(context, courseId), student, fecha: date, trimestreId: term, estado: state, observacion: observation });
+      const record = await services.saveAttendance({ course: cursoInicial(context, courseId), student, fecha: date, trimestreId: term, estado: state, observacion: observation, onlyIfMissing });
       check(courseId);
       const id = key("attendance", courseId, term, date);
       versions.set(id, (versions.get(id) || 0) + 1);

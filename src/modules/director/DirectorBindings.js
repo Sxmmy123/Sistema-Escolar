@@ -6,6 +6,7 @@ import { bindDirectorDashboard } from "./DirectorDashboard.js";
 import { bindDirectorNotes } from "./DirectorNotes.js";
 import { bindDirectorStudents } from "./DirectorStudents.js";
 import { bindDirectorTeachers } from "./DirectorTeachers.js";
+import { bindDirectorInicial } from "./DirectorInicial.js";
 
 export function bindDirectorPages(route) {
   bindDirectorConfig(route);
@@ -16,4 +17,5 @@ export function bindDirectorPages(route) {
   bindDirectorCoursesSchedules(route);
   bindDirectorAttendance(route);
   bindDirectorNotes(route);
+  bindDirectorInicial(route);
 }

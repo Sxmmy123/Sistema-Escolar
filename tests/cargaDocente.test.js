@@ -69,6 +69,20 @@ test("las tres pantallas cargan al entrar sin depender de una copia local", asyn
   }
 });
 
+test("guardar asistencia actualiza SER y resumen en la copia vigente sin volver a descargar", async () => {
+  const { upsertTeacherAttendanceSnapshot, getTeacherNotesSnapshot, getTeacherSummarySnapshot } = await import("../src/services/teacherData.js");
+  const context = { uid: "asistencia-cache" }, course = { id: "cuarto_a" };
+  const previous = { alumnoId: "a", cursoId: course.id, trimestreId: "t1", fecha: "2026-02-02", estado: "presente" };
+  sessionStorage.setItem(claveCache("notas", context.uid, course.id, "t1"), JSON.stringify({ updatedAt: Date.now(), data: { attendanceRows: [previous], gradesList: [{ nota: 80 }] } }));
+  sessionStorage.setItem(claveCache("resumen_asistencia", context.uid, course.id, "t1"), JSON.stringify({ updatedAt: Date.now(), data: { records: [previous] } }));
+  upsertTeacherAttendanceSnapshot(context, { ...previous, estado: "falta" });
+  const notes = await getTeacherNotesSnapshot(context, course, "t1"), summary = await getTeacherSummarySnapshot(context, course, "t1");
+  assert.equal(notes.attendanceRows.length, 1);
+  assert.equal(notes.attendanceRows[0].estado, "falta");
+  assert.equal(notes.gradesList[0].nota, 80);
+  assert.equal(summary.records[0].estado, "falta");
+});
+
 test("Horario no muestra un boton para cargar o actualizar despues de la carga automatica", async () => {
   const module = renderers[2], { context, root, data } = fixture(module);
   await module.render(context, { readCache: async () => null, refresh: async () => data });

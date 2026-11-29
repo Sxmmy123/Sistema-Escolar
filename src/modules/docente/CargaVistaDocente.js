@@ -8,6 +8,21 @@ export function mensajeErrorCarga(error) {
   return "No se pudo completar la carga. Intenta nuevamente.";
 }
 
+export function mostrarErrorCargaDocente(container, error, retry) {
+  if (!container) return;
+  container.innerHTML = `<section class="rounded-lg border border-red-200 bg-white p-5" role="alert"><h2 class="text-base font-semibold text-slate-900">No se pudo cargar esta pantalla</h2><p class="mt-2 text-sm text-slate-600">${mensajeErrorCarga(error)}</p><button type="button" data-retry-teacher-page class="mt-3 rounded-lg bg-school-green px-4 py-2 text-sm font-semibold text-white">Reintentar</button></section>`;
+  container.querySelector("[data-retry-teacher-page]")?.addEventListener("click", retry);
+}
+
+export async function conLimiteCargaDocente(task, timeoutMs = 20000) {
+  let timer;
+  try {
+    return await Promise.race([task, new Promise((_, reject) => {
+      timer = setTimeout(() => reject(Object.assign(new Error("Carga agotada"), { code: "deadline-exceeded" })), timeoutMs);
+    })]);
+  } finally { clearTimeout(timer); }
+}
+
 export async function cargarVistaDocente({ container, isCurrent, readCache, refresh, draw, force = false, complete = Boolean, timeoutMs = 20000 }) {
   const request = {}, revision = revisionCachePrivada();
   requests.set(container, request);

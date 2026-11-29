@@ -6,6 +6,7 @@ import { selectedTrimester, teacherState } from "./EstadoDocente.js";
 import { deleteActivity, getTeacherScheduleRows, getTeacherStudents, listActivities, listAttendanceForCourse, listGradesForCourse, normalizeGrade, saveActivity, saveGrade, todayIso, updateActivity, upsertTeacherNotesSnapshotGrade } from "../../services/teacherData.js";
 import { attendanceLabel, gradeByActivityAndStudent, isMaterialActivity, isSaberActivity, isScoredMaterialActivity } from "./AcademicoDocente.js";
 import { gestionActual } from "../../services/rutasFirestore.js";
+import { conLimiteCargaDocente, mostrarErrorCargaDocente } from "./CargaVistaDocente.js";
 
 const agendaRequests = new WeakMap();
 const agendaEditors = new WeakMap();
@@ -131,10 +132,25 @@ function subjectOptions(course) {
 
 export async function renderTasks(context, loaders = {}) {
   const container = document.querySelector("[data-teacher-tasks]");
-  const course = selectedCourse(context);
   if (!container) return;
   const request = {};
   agendaRequests.set(container, request);
+  try { await conLimiteCargaDocente(renderTasksContent(context, loaders, container, request), loaders.timeoutMs); }
+  catch (error) {
+    if (agendaRequests.get(container) !== request || document.querySelector("[data-teacher-tasks]") !== container) return;
+    agendaRequests.delete(container);
+    const editor = teacherState.taskModalDate ? container.querySelector("[data-activity-form]") : teacherState.taskEditActivityId ? container.querySelector("[data-edit-activity-form]") : null;
+    let target = container;
+    if (editor) {
+      target = editor.querySelector("[data-agenda-load-error]");
+      if (!target) { target = document.createElement("div"); target.dataset.agendaLoadError = ""; editor.prepend(target); }
+    }
+    mostrarErrorCargaDocente(target, error, () => renderTasks(context, loaders));
+  }
+}
+
+async function renderTasksContent(context, loaders, container, request) {
+  const course = selectedCourse(context);
   const year = gestionActual();
   const trimesterId = teacherState.trimesterId;
   const sessionUid = teacherState.context?.uid;

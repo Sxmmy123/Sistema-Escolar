@@ -75,6 +75,64 @@ test("cada modulo expone su pantalla y no hace cargas cuando su contenedor no ex
   await controller.bindDocentePages("/");
 });
 
+test("Agenda muestra el error en su propio modulo y permite reintentar", async () => {
+  const { renderTasks } = await import("../src/modules/docente/AgendaDocente.js");
+  const { context, root, loaders } = agendaFixture();
+  let retry;
+  root.querySelector = (selector) => selector === "[data-retry-teacher-page]" ? { addEventListener: (_, callback) => { retry = callback; } } : null;
+  let offline = true;
+  await renderTasks(context, { ...loaders, loadActivities: async () => { if (offline) throw Object.assign(new Error("fallo"), { code: "unavailable" }); return []; } });
+  assert.match(root.innerHTML, /role="alert"/);
+  assert.match(root.innerHTML, /Reintentar/);
+  offline = false;
+  root.querySelector = () => null;
+  await retry();
+  assert.match(root.innerHTML, /Agenda de actividades/);
+  assert.doesNotMatch(root.innerHTML, /role="alert"/);
+  roots.clear();
+});
+
+test("una carga agotada de Agenda no reemplaza el error con su respuesta tardia", async () => {
+  const { renderTasks } = await import("../src/modules/docente/AgendaDocente.js");
+  const { context, root, loaders } = agendaFixture();
+  let finish;
+  await renderTasks(context, { ...loaders, timeoutMs: 5, loadActivities: () => new Promise((resolve) => { finish = resolve; }) });
+  assert.match(root.innerHTML, /Reintentar/);
+  const error = root.innerHTML;
+  finish([]);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(root.innerHTML, error);
+  roots.clear();
+});
+
+test("un error de recarga conserva el formulario de Agenda abierto", async () => {
+  const { renderTasks } = await import("../src/modules/docente/AgendaDocente.js");
+  const { context, root, loaders } = agendaFixture();
+  const banner = { innerHTML: "", querySelector: () => null };
+  const editor = { querySelector: () => banner };
+  root.innerHTML = "Formulario con texto sin guardar";
+  root.querySelector = (selector) => selector === "[data-activity-form]" ? editor : null;
+  await renderTasks(context, { ...loaders, loadActivities: async () => { throw new Error("conexion"); } });
+  assert.equal(root.innerHTML, "Formulario con texto sin guardar");
+  assert.match(banner.innerHTML, /Reintentar/);
+  roots.clear();
+});
+
+test("Asistencia no confunde sin registrar con falta y permite finalizar con confirmacion", async () => {
+  const { renderAttendance } = await import("../src/modules/docente/AsistenciaDocente.js");
+  const context = { uid: "u", courses: [{ id: "cuarto_a", nombre: "Cuarto A", materias: ["matematica"] }] };
+  Object.assign(teacherState, { context, attendanceDate: "2026-09-02", trimesterId: "t2", selectedCourseId: "cuarto_a", attendanceMode: "lista" });
+  const root = { innerHTML: "", querySelector: () => null, querySelectorAll: () => [] };
+  roots.set("[data-teacher-attendance]", root);
+  await renderAttendance(context, { students: async () => [{ id: "a", nombre: "Ana" }], attendance: async () => ({}) });
+  assert.match(root.innerHTML, /Sin registrar: 1/);
+  assert.match(root.innerHTML, /Confirmar faltas/);
+  assert.match(root.innerHTML, /Falta: 0/);
+  await renderAttendance(context, { students: async () => { throw new Error("conexion"); }, attendance: async () => ({}) });
+  assert.match(root.innerHTML, /data-retry-teacher-page/);
+  roots.clear();
+});
+
 test("la asistencia guiada se posiciona en la pantalla, no a la altura del boton", async () => {
   const { guidedAttendanceModal } = await import("../src/modules/docente/AsistenciaDocente.js");
   teacherState.attendanceMode = "guia"; teacherState.guidedIndex = 0;

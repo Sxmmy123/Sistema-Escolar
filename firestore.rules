@@ -377,6 +377,7 @@ service cloud.firestore {
           resource.data.get("tieneCalificaciones", false) == false);
       }
       match /asistencias/{id} {
+        allow get: if isDocente() && !exists(/databases/$(database)/documents/gestiones/$(gestion)/asistencias/$(id));
         function validAttendance() {
           let data = request.resource.data;
           return writableYear(gestion) && teacherCourse(gestion, data.cursoId) && activeMember(gestion, data.alumnoId, data.cursoId) &&

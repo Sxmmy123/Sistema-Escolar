@@ -2,7 +2,7 @@ import { icon } from "../../ui/dom.js";
 import { themeToggle } from "../../ui/theme.js";
 
 function publicAsset(path) {
-  return `${import.meta.env.BASE_URL || "./"}${path}`;
+  return `${import.meta.env?.BASE_URL || "./"}${path}`;
 }
 
 const SCHOOL_LOGO = publicAsset("images/logo-nueva-bolivia.png");
@@ -14,6 +14,7 @@ export const directorNav = [
   ["Cursos y Horarios", "#/director/cursos-horarios", "school"],
   ["Asistencia", "#/director/asistencia", "clipboard-check"],
   ["Notas", "#/director/notas", "notebook-tabs"],
+  ["Inicial y Preinicial", "#/director/inicial", "clipboard-list"],
   ["Reportes", "#/director/reportes", "chart-no-axes-combined"],
   ["Configuracion", "#/director/configuracion", "settings"]
 ];
@@ -56,11 +57,11 @@ function directorSidebar(activeRoute) {
         </div>
         <p class="mb-1 mt-4 px-3 text-[10px] font-semibold uppercase tracking-[.12em] text-white/45">Seguimiento</p>
         <div class="grid gap-1">
-          ${directorNav.slice(4, 7).map((item) => directorNavLink(item, activeRoute)).join("")}
+          ${directorNav.slice(4, 8).map((item) => directorNavLink(item, activeRoute)).join("")}
         </div>
         <p class="mb-1 mt-4 px-3 text-[10px] font-semibold uppercase tracking-[.12em] text-white/45">Administracion</p>
         <div class="grid gap-1">
-          ${directorNav.slice(7).map((item) => directorNavLink(item, activeRoute)).join("")}
+          ${directorNav.slice(8).map((item) => directorNavLink(item, activeRoute)).join("")}
         </div>
       </nav>
       <div class="mt-3 shrink-0 border-t border-white/10 pt-3">

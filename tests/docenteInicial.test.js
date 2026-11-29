@@ -35,6 +35,23 @@ const context = { uid: "docente-inicial", gestionId: "2026", courses: [findCours
 const daily = { cursoId: "inicial", trimestreId: "t1", tipo: "diario", fecha: "2026-03-10", alumnoId: "alumno-a", estado: "apoyo", descripcion: " Completo la actividad con ayuda. " };
 const observation = { cursoId: "inicial", trimestreId: "t1", alumnoId: "alumno-a", tipo: "observacion", materiaId: "artes_plasticas", dimension: "ser", criterio: "Comparte sus materiales", valoracion: "logrado", descripcion: "Es amable con sus companeros." };
 
+test("Inicial finaliza solo despues de confirmar, recarga marcas y guarda faltas condicionales", async () => {
+  const roster = [{ id: "a", nombre: "Ana" }, { id: "b", nombre: "Bea" }], writes = [], events = new Map();
+  const records = { b: { estado: "licencia" } };
+  const data = { leer: (type) => type === "students" ? roster : records, cargar: async (...args) => { assert.equal(args.at(-1), true); return records; }, guardarAsistencia: async (...args) => { writes.push(args); } };
+  const state = { route: "/docente/asistencia", courseId: "inicial", termId: "t1", date: "2026-03-02", data };
+  let pending, closed = false;
+  const actions = crearAccionesAsistenciaInicial({ state, data, draw() {}, assertWritable() {}, run: (operation) => { pending = operation(() => true); }, dialog: () => ({ host: { querySelector: (selector) => ({ addEventListener: (_, callback) => events.set(selector, callback) }) }, signal: new AbortController().signal, close: () => { closed = true; } }) });
+  actions.click({ hasAttribute: (name) => name === "data-initial-attendance-finish" });
+  assert.equal(writes.length, 0);
+  events.get("[data-finish-confirm]")(); await pending;
+  assert.equal(closed, true);
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0][1].id, "a");
+  assert.equal(writes[0][4], "falta");
+  assert.equal(writes[0][6], true);
+});
+
 async function geminiPagesFixture({ rows = [], activity, key = "clave-demo", generateReport, generateCriteria } = {}) {
   const source = (await readFile(new URL("../src/services/informeInicialIA.js", import.meta.url), "utf8")).replace(/^import .*;\r?$/gm, "").replaceAll("import.meta.env", "env").replaceAll("export ", "");
   const calls = [], authClient = { currentUser: { uid: context.uid } };

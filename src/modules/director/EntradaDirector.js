@@ -9,6 +9,7 @@ import { DirectorTeachers } from "./DirectorTeachers.js";
 import { bindDirectorPages } from "./DirectorBindings.js";
 import { bindDirectorAlerts } from "./DirectorAlerts.js";
 import { refreshDirectorIcons } from "./DirectorUtils.js";
+import { DirectorInicial, bindDirectorInicial } from "./DirectorInicial.js";
 
 export const rutas = {
   "/director": DirectorDashboard,
@@ -18,10 +19,11 @@ export const rutas = {
   "/director/asistencia": DirectorAttendance,
   "/director/asistencias": DirectorAttendance,
   "/director/notas": DirectorNotes,
+  "/director/inicial": DirectorInicial,
   "/director/reportes": DirectorReports,
   "/director/configuracion": DirectorConfig
 };
 
 export const vincular = bindDirectorPages;
 export const actualizarIconos = refreshDirectorIcons;
-export const desmontar = () => { resetDirectorStudents(); bindDirectorAlerts("/"); };
+export const desmontar = () => { resetDirectorStudents(); bindDirectorAlerts("/"); bindDirectorInicial("/"); };
