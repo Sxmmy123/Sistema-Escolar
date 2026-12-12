@@ -29,9 +29,22 @@ import { quitarActividadCalificar, sincronizarActividadCalificar, sincronizarAsi
 import { guardarConPeriodoCurso, periodosCurso } from "./periodosCurso.js";
 import { nombreDocenteAsistencia } from "./autoriaAsistencia.js";
 import { crearCacheSesionPrivada } from "./cacheSesionPrivada.js";
+import { crearCacheRecursosDocente } from "./cacheRecursosDocente.js";
 
 const teacherCache = crearCacheSesionPrivada();
 const pendingReads = new Map();
+const academicResources = crearCacheRecursosDocente({ scope: () => [currentUid(), gestionActual(), revisionCachePrivada()] });
+
+function updateAcademicResource(type, record, remove = false) {
+  if (!record?.cursoId || !record.id) return;
+  academicResources.update(type, record.cursoId, record.trimestreId || "t1", (rows) => {
+    const previous = rows.find((item) => item.id === record.id);
+    const next = rows.filter((item) => item.id !== record.id);
+    if (!remove) next.push({ ...previous, ...record });
+    if (type === "activities") next.sort((a, b) => String(b.fecha || "").localeCompare(String(a.fecha || "")) || String(a.titulo || "").localeCompare(String(b.titulo || "")));
+    return next;
+  });
+}
 
 function sharedRead(key, load) {
   if (pendingReads.has(key)) return pendingReads.get(key);
@@ -44,6 +57,14 @@ function sharedRead(key, load) {
 
 function currentUid() {
   return auth.currentUser?.uid || "";
+}
+
+function teacherReadGuard(context) {
+  const uid = currentUid(), year = gestionActual(), revision = revisionCachePrivada();
+  if (uid && context.uid && uid !== context.uid) throw new Error("La sesion del docente cambio.");
+  return () => {
+    if (uid !== currentUid() || year !== gestionActual() || revision !== revisionCachePrivada()) throw new Error("La sesion o la gestion cambio.");
+  };
 }
 
 function announceAlertDataChange() {
@@ -99,6 +120,7 @@ function teacherContextCacheKey(uid = currentUid()) {
 }
 
 if (typeof window !== "undefined") window.addEventListener("teacher-assignment-changed", () => {
+  academicResources.clear();
   try { sessionStorage.removeItem(teacherContextCacheKey()); } catch { /* La proxima lectura remota valida la asignacion. */ }
 });
 
@@ -262,15 +284,17 @@ export async function getTeacherContext(uid = currentUid(), options = {}) {
   return context;
 }
 
-export async function getTeacherStudents(courseId) {
+export async function getTeacherStudents(courseId, options = {}) {
   if (!courseId) return [];
-  const students = await listStudents(courseId);
-  return students
-    .filter((student) => student.activo !== false)
-    .sort((a, b) => {
-      const nameOrder = String(a.nombre || "").localeCompare(String(b.nombre || ""), "es", { sensitivity: "base" });
-      return nameOrder || Number(a.numeroLista || 9999) - Number(b.numeroLista || 9999);
-    });
+  return academicResources.read("students", courseId, "", async () => {
+    const students = await listStudents(courseId);
+    return students
+      .filter((student) => student.activo !== false)
+      .sort((a, b) => {
+        const nameOrder = String(a.nombre || "").localeCompare(String(b.nombre || ""), "es", { sensitivity: "base" });
+        return nameOrder || Number(a.numeroLista || 9999) - Number(b.numeroLista || 9999);
+      });
+  }, options);
 }
 
 function rowsFromSchedules(context, schedules = {}, dayId = null) {
@@ -346,15 +370,15 @@ export async function getTeacherScheduleRows(context, dayId = null, options = {}
 export async function refreshTeacherNotesSnapshot(context, course, trimesterId = "t1", options = {}) {
   if (!course?.id) return null;
   return sharedRead(`${revisionCachePrivada()}:${teacherDataCacheKey(context, "notas", course.id, trimesterId)}`, async () => {
-    const revision = revisionCachePrivada();
+    const check = teacherReadGuard(context);
     const [students, activities, gradesList, attendanceRows] = await Promise.all([
-      Array.isArray(options.students) ? options.students : getTeacherStudents(course.id),
-      listActivities(course.id, trimesterId),
-      listGradesForCourse(course.id, trimesterId),
-      listAttendanceForCourse(course.id, trimesterId)
+      options.students || getTeacherStudents(course.id, options),
+      listActivities(course.id, trimesterId, options),
+      listGradesForCourse(course.id, trimesterId, options),
+      listAttendanceForCourse(course.id, trimesterId, options)
     ]);
     const data = { students, activities, gradesList, attendanceRows };
-    if (revision !== revisionCachePrivada()) throw new Error("La sesion cambio.");
+    check();
     writeTeacherDataCache(context, "notas", course.id, trimesterId, data);
     return data;
   });
@@ -364,17 +388,33 @@ export async function refreshTeacherBulletinSnapshot(context, course, loaders = 
   if (!course?.id) return [];
   const loadStudents = loaders.loadStudents || getTeacherStudents;
   const refreshSnapshot = loaders.refreshSnapshot || refreshTeacherNotesSnapshot;
-  const students = await loadStudents(course.id);
-  return Promise.all(TRIMESTERS.map((trimester) =>
-    refreshSnapshot(context, course, trimester.id, { students })
-  ));
+  const students = loadStudents(course.id, { forceRemote: Boolean(loaders.forceRemote) });
+  const snapshots = TRIMESTERS.map(() => null);
+  const result = Promise.all(TRIMESTERS.map(async (trimester, index) => {
+    const snapshot = await refreshSnapshot(context, course, trimester.id, { students, forceRemote: Boolean(loaders.forceRemote) });
+    snapshots[index] = snapshot;
+    loaders.onProgress?.([...snapshots]);
+    return snapshot;
+  }));
+  await Promise.all([students, result]);
+  return result;
 }
 
 export async function getTeacherNotesSnapshot(context, course, trimesterId = "t1", options = {}) {
   if (!course?.id) return null;
+  teacherReadGuard(context)();
   const cache = readTeacherDataCache(context, "notas", course.id, trimesterId);
   if (cache && !options.forceRemote) return cache.data;
-  if (options.forceRemote) return refreshTeacherNotesSnapshot(context, course, trimesterId);
+  if (options.forceRemote) return refreshTeacherNotesSnapshot(context, course, trimesterId, options);
+  const students = academicResources.peek("students", course.id, "");
+  const activities = academicResources.peek("activities", course.id, trimesterId);
+  const gradesList = academicResources.peek("grades", course.id, trimesterId);
+  const attendanceRows = academicResources.peek("attendance", course.id, trimesterId);
+  if ([students, activities, gradesList, attendanceRows].every(Array.isArray)) {
+    const data = { students, activities, gradesList, attendanceRows };
+    writeTeacherDataCache(context, "notas", course.id, trimesterId, data);
+    return data;
+  }
   return null;
 }
 function updateTeacherNotesSnapshotCache(context, activity, updater) {
@@ -387,6 +427,7 @@ function updateTeacherNotesSnapshotCache(context, activity, updater) {
 }
 
 export function upsertTeacherNotesSnapshotActivity(context, activity) {
+  if (!context?.uid || context.uid === currentUid()) updateAcademicResource("activities", activity);
   updateTeacherNotesSnapshotCache(context, activity, (data) => {
     const activities = Array.isArray(data.activities) ? [...data.activities] : [];
     const activityIndex = activities.findIndex((item) => item.id === activity.id);
@@ -398,6 +439,7 @@ export function upsertTeacherNotesSnapshotActivity(context, activity) {
 }
 
 export function removeTeacherNotesSnapshotActivity(context, activity) {
+  if (!context?.uid || context.uid === currentUid()) updateAcademicResource("activities", activity, true);
   updateTeacherNotesSnapshotCache(context, activity, (data) => ({
     ...data,
     activities: (Array.isArray(data.activities) ? data.activities : []).filter((item) => item.id !== activity.id),
@@ -407,6 +449,10 @@ export function removeTeacherNotesSnapshotActivity(context, activity) {
 
 export function upsertTeacherNotesSnapshotGrade(context, activity, grade) {
   if (!activity?.cursoId) return;
+  if (!context?.uid || context.uid === currentUid()) {
+    updateAcademicResource("activities", activity);
+    if (grade?.id) updateAcademicResource("grades", { ...grade, cursoId: activity.cursoId, trimestreId: activity.trimestreId || grade.trimestreId || "t1" });
+  }
   if (!grade?.id) {
     upsertTeacherNotesSnapshotActivity(context, activity);
     return;
@@ -435,6 +481,7 @@ export function upsertTeacherNotesSnapshotGrade(context, activity, grade) {
 
 export function upsertTeacherAttendanceSnapshot(context, record) {
   if (!record?.cursoId || !record.alumnoId || !record.fecha || !record.trimestreId) return;
+  if (!context?.uid || context.uid === currentUid()) updateAcademicResource("attendance", { ...record, estado: normalizarEstadoAsistencia(record.estado) });
   for (const [type, field] of [["notas", "attendanceRows"], ["resumen_asistencia", "records"]]) {
     const cache = readTeacherDataCache(context, type, record.cursoId, record.trimestreId);
     if (!cache?.data) continue;
@@ -445,24 +492,27 @@ export function upsertTeacherAttendanceSnapshot(context, record) {
   }
 }
 
-export async function refreshTeacherSummarySnapshot(context, course, trimesterId = "t1") {
+export async function refreshTeacherSummarySnapshot(context, course, trimesterId = "t1", options = {}) {
   if (!course?.id) return null;
-  const revision = revisionCachePrivada();
+  const check = teacherReadGuard(context);
   const [students, records] = await Promise.all([
-    getTeacherStudents(course.id),
-    listAttendanceForCourse(course.id, trimesterId)
+    getTeacherStudents(course.id, options),
+    listAttendanceForCourse(course.id, trimesterId, options)
   ]);
   const data = { students, records };
-  if (revision !== revisionCachePrivada()) throw new Error("La sesion cambio.");
+  check();
   writeTeacherDataCache(context, "resumen_asistencia", course.id, trimesterId, data);
   return data;
 }
 
 export async function getTeacherSummarySnapshot(context, course, trimesterId = "t1", options = {}) {
   if (!course?.id) return null;
+  teacherReadGuard(context)();
   const cache = readTeacherDataCache(context, "resumen_asistencia", course.id, trimesterId);
   if (cache && !options.forceRemote) return cache.data;
-  if (options.forceRemote) return refreshTeacherSummarySnapshot(context, course, trimesterId);
+  if (options.forceRemote) return refreshTeacherSummarySnapshot(context, course, trimesterId, options);
+  const students = academicResources.peek("students", course.id, ""), records = academicResources.peek("attendance", course.id, trimesterId);
+  if (students && records) return { students, records };
   return null;
 }
 
@@ -517,14 +567,16 @@ export async function listAttendanceForCourseDate(courseId, date, trimestreId = 
   return map;
 }
 
-export async function listAttendanceForCourse(courseId, trimestreId = "") {
-  const filters = [where("cursoId", "==", courseId)];
-  if (trimestreId) filters.push(where("trimestreId", "==", trimestreId));
-  const snap = await getDocs(query(coleccionGestion(firestore, "asistencias"), ...filters));
-  return snap.docs.map((item) => {
-    const record = item.data();
-    return { id: item.id, ...record, estado: normalizarEstadoAsistencia(record.estado) };
-  });
+export async function listAttendanceForCourse(courseId, trimestreId = "", options = {}) {
+  return academicResources.read("attendance", courseId, trimestreId, async () => {
+    const filters = [where("cursoId", "==", courseId)];
+    if (trimestreId) filters.push(where("trimestreId", "==", trimestreId));
+    const snap = await getDocs(query(coleccionGestion(firestore, "asistencias"), ...filters));
+    return snap.docs.map((item) => {
+      const record = item.data();
+      return { id: item.id, ...record, estado: normalizarEstadoAsistencia(record.estado) };
+    });
+  }, options);
 }
 
 export async function saveAttendance({ course, student, fecha, estado, trimestreId = "t1", observacion, onlyIfMissing = false }) {
@@ -566,13 +618,15 @@ export async function saveAttendance({ course, student, fecha, estado, trimestre
   return saved;
 }
 
-export async function listActivities(courseId, trimestreId = "") {
-  const filters = [where("cursoId", "==", courseId)];
-  if (trimestreId) filters.push(where("trimestreId", "==", trimestreId));
-  const snap = await getDocs(query(coleccionGestion(firestore, "actividades"), ...filters));
-  return snap.docs
-    .map((item) => ({ id: item.id, ...item.data() }))
-    .sort((a, b) => String(b.fecha || "").localeCompare(String(a.fecha || "")) || String(a.titulo || "").localeCompare(String(b.titulo || "")));
+export async function listActivities(courseId, trimestreId = "", options = {}) {
+  return academicResources.read("activities", courseId, trimestreId, async () => {
+    const filters = [where("cursoId", "==", courseId)];
+    if (trimestreId) filters.push(where("trimestreId", "==", trimestreId));
+    const snap = await getDocs(query(coleccionGestion(firestore, "actividades"), ...filters));
+    return snap.docs
+      .map((item) => ({ id: item.id, ...item.data() }))
+      .sort((a, b) => String(b.fecha || "").localeCompare(String(a.fecha || "")) || String(a.titulo || "").localeCompare(String(b.titulo || "")));
+  }, options);
 }
 
 export async function saveActivity({ course, materiaId, fecha, titulo, tipo, maximo, calificable = false, materiales = [], trimestreId = "t1" }) {
@@ -605,6 +659,7 @@ export async function saveActivity({ course, materiaId, fecha, titulo, tipo, max
     updatedAt: serverTimestamp()
   };
   await guardarConPeriodoCurso({ db: firestore, uid: currentUid(), year: gestionActual(), courseId: course.id, termId: trimestreId, kind: "actividad", sourceRef: ref, periodRef: doc(periodosCurso(firestore, course.id), trimestreId), payload });
+  upsertTeacherNotesSnapshotActivity({ uid: currentUid() }, { id, ...payload });
   sincronizarActividadCalificar({ uid: currentUid(), gestionId: gestionActual() }, { id, ...payload });
   await safeAudit({
     tipo: "actividades",
@@ -654,10 +709,14 @@ export async function saveInternalActivity({ course, materiaId, titulo, tipo, ma
       transaction.set(ref, payload);
       return null;
     });
-    if (existing) return existing;
+    if (existing) {
+      upsertTeacherNotesSnapshotActivity({ uid: currentUid() }, existing);
+      return existing;
+    }
   } else {
     await setDoc(ref, payload);
   }
+  upsertTeacherNotesSnapshotActivity({ uid: currentUid() }, { id, ...payload });
   await safeAudit({
     tipo: "actividades",
     accion: "crear",
@@ -699,6 +758,8 @@ export async function updateActivity({ activity, course, materiaId, fecha, titul
     calificable: scoreEnabled, materiales: materialItems
   };
   const updatedActivity = await actualizarActividadProtegida({ db: firestore, id: activity.id, datos: payload, siguiente });
+  if (activity.cursoId !== course.id || activity.trimestreId !== trimestreId) removeTeacherNotesSnapshotActivity({ uid: currentUid() }, activity);
+  upsertTeacherNotesSnapshotActivity({ uid: currentUid() }, updatedActivity);
   sincronizarActividadCalificar({ uid: currentUid(), gestionId: gestionActual() }, updatedActivity, activity);
   await safeAudit({
     tipo: "actividades",
@@ -726,6 +787,7 @@ export async function deleteActivity(activity) {
   asegurarTrimestreRegistro(activity?.trimestreId || "t1");
   if (!activity?.id) throw new Error("Actividad invalida.");
   await eliminarActividadProtegida({ db: firestore, id: activity.id });
+  removeTeacherNotesSnapshotActivity({ uid: currentUid() }, activity);
   quitarActividadCalificar({ uid: currentUid(), gestionId: gestionActual() }, activity);
   await safeAudit({
     tipo: "actividades",
@@ -781,11 +843,13 @@ export async function listGradesForActivity(activityId) {
   return map;
 }
 
-export async function listGradesForCourse(courseId, trimestreId = "") {
-  const filters = [where("cursoId", "==", courseId)];
-  if (trimestreId) filters.push(where("trimestreId", "==", trimestreId));
-  const snap = await getDocs(query(coleccionGestion(firestore, "calificaciones"), ...filters));
-  return snap.docs.map((item) => ({ id: item.id, ...item.data() }));
+export async function listGradesForCourse(courseId, trimestreId = "", options = {}) {
+  return academicResources.read("grades", courseId, trimestreId, async () => {
+    const filters = [where("cursoId", "==", courseId)];
+    if (trimestreId) filters.push(where("trimestreId", "==", trimestreId));
+    const snap = await getDocs(query(coleccionGestion(firestore, "calificaciones"), ...filters));
+    return snap.docs.map((item) => ({ id: item.id, ...item.data() }));
+  }, options);
 }
 
 export async function saveGrade({
@@ -848,10 +912,11 @@ export async function saveGrade({
   }
   await batch.commit();
   activity.tieneCalificaciones = true;
-  announceAlertDataChange();
   if (hadPendingDelivery) delete activity.entregasPendientes[student.id];
   if (startsReview) activity.estadoRevision = "en_proceso";
+  upsertTeacherNotesSnapshotGrade({ uid }, activity, { id, ...payload });
   sincronizarNotaCalificar({ uid, gestionId: gestionActual() }, activity, { id, ...payload });
+  announceAlertDataChange();
   await audit({
     tipo: "calificaciones",
     accion: "calificar",
@@ -929,6 +994,7 @@ export async function finalizeActivityReview({ activity, students = [], attendan
     activity.tieneCalificaciones = true;
     const grade = existing || { id, ...payload };
     if (!existing) generatedGrades.push(grade);
+    upsertTeacherNotesSnapshotGrade({ uid }, activity, grade);
     sincronizarNotaCalificar({ uid, gestionId: gestionActual() }, activity, grade);
   }
   const batch = writeBatch(db);
@@ -941,11 +1007,12 @@ export async function finalizeActivityReview({ activity, students = [], attendan
     updatedAt: serverTimestamp()
   });
   await batch.commit();
-  announceAlertDataChange();
   activity.estadoRevision = "cerrada";
   activity.revisionFinalizadaFecha = revisionFinalizadaFecha;
   activity.regularizacionDesde = regularizacionDesde;
+  upsertTeacherNotesSnapshotActivity({ uid }, activity);
   sincronizarActividadCalificar({ uid, gestionId: gestionActual() }, activity);
+  announceAlertDataChange();
 
   await audit({
     tipo: "calificaciones",

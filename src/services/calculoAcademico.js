@@ -1,5 +1,30 @@
 import { isQualitativeCourse } from "../data/catalog.js";
 
+const asistenciaPreparada = Symbol("asistencia-preparada");
+
+export function prepararAsistencia(records = []) {
+  if (records?.[asistenciaPreparada]) return records;
+  const byStudent = new Map(), firstByDate = new Map();
+  for (const record of records) {
+    if (!firstByDate.has(record.alumnoId)) firstByDate.set(record.alumnoId, new Map());
+    const dates = firstByDate.get(record.alumnoId);
+    if (!dates.has(record.fecha)) dates.set(record.fecha, record.estado || "");
+    if (!record.alumnoId || !record.fecha) continue;
+    const id = String(record.alumnoId);
+    if (!byStudent.has(id)) byStudent.set(id, new Map());
+    byStudent.get(id).set(String(record.fecha), record.estado || "falta");
+  }
+  const scores = new Map();
+  for (const [studentId, dates] of byStudent) {
+    const states = [...dates.values()], present = states.filter(isAttendanceValue);
+    scores.set(studentId, {
+      attendance: gradeNumber(present.length * 100 / states.length),
+      punctuality: present.length ? gradeNumber(present.filter(isPunctualValue).length * 100 / present.length) : 35
+    });
+  }
+  return { [asistenciaPreparada]: true, firstByDate, scores };
+}
+
 export function gradeNumber(value) {
   const number = Math.round(Number(value || 0));
   return Math.max(35, Math.min(100, number || 35));
@@ -37,6 +62,7 @@ export function attendanceByStudentAndDate(records = []) {
 }
 
 export function attendanceStateForDate(studentId, fecha, attendanceRows = []) {
+  if (attendanceRows?.[asistenciaPreparada]) return attendanceRows.firstByDate.get(studentId)?.get(fecha) || "";
   return attendanceRows.find((record) => record.alumnoId === studentId && record.fecha === fecha)?.estado || "";
 }
 
@@ -74,11 +100,13 @@ export function isPunctualValue(state) {
 }
 
 export function attendanceScore(studentId, attendanceRows = []) {
+  if (attendanceRows?.[asistenciaPreparada]) return attendanceRows.scores.get(String(studentId))?.attendance ?? 35;
   const states = Object.values(attendanceByStudentAndDate(attendanceRows).byStudent[studentId] || {});
   return states.length ? gradeNumber((states.filter(isAttendanceValue).length * 100) / states.length) : 35;
 }
 
 export function punctualityScore(studentId, attendanceRows = []) {
+  if (attendanceRows?.[asistenciaPreparada]) return attendanceRows.scores.get(String(studentId))?.punctuality ?? 35;
   const states = Object.values(attendanceByStudentAndDate(attendanceRows).byStudent[studentId] || {}).filter(isAttendanceValue);
   return states.length ? gradeNumber((states.filter(isPunctualValue).length * 100) / states.length) : 35;
 }
@@ -154,6 +182,7 @@ export function materialResponsibilityScore(materials, studentId, gradesMap) {
 }
 
 export function calculateStudentTerm(student, activities, gradesMap, attendanceRows, serExtras = [], autoGrade = null) {
+  attendanceRows = prepararAsistencia(attendanceRows);
   const materials = activities.filter(isMaterialActivity);
   const tasks = activities.filter((activity) => !isSaberActivity(activity) && !isMaterialActivity(activity));
   const exams = activities.filter(isSaberActivity);
@@ -197,7 +226,7 @@ export function calculateCourseTerm({ students = [], activities = [], grades = [
   const gradesMap = gradeByActivityAndStudent(grades.filter((grade) => activityIds.has(grade.actividadId)));
   const courseStudents = students.filter((student) => student.cursoId === courseId && student.activo !== false);
   const studentIds = new Set(courseStudents.map((student) => student.id));
-  const attendance = attendanceRows.filter((record) => (record.cursoId === courseId || (!record.cursoId && studentIds.has(record.alumnoId))) && (record.trimestreId || "t1") === trimestreId);
+  const attendance = prepararAsistencia(attendanceRows.filter((record) => (record.cursoId === courseId || (!record.cursoId && studentIds.has(record.alumnoId))) && (record.trimestreId || "t1") === trimestreId));
   const subjects = [...new Set(courseActivities.filter((activity) => activityHasGrades(activity, gradesMap)).map((activity) => activity.materiaId).filter(Boolean))];
   const studentResults = courseStudents.map((student) => {
     const subjectResults = Object.fromEntries(subjects.map((subjectId) => [subjectId, calculateSubjectTerm(student, subjectId, courseActivities, gradesMap, attendance)]));

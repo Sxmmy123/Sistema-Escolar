@@ -17,7 +17,12 @@ export async function renderDateGrading(context, { actualizar = false } = {}) {
   const vigente = () => renderId === gradingRenderId && document.querySelector("[data-teacher-grading]") === container;
   const cacheContext = { ...context, gestionId: context.gestionId || gestionActual() };
   const trimesterId = teacherState.trimesterId;
-  const loaders = { listActivities, listGradesForCourse, getTeacherStudents, listGradesForActivity, listAttendanceForCourseDate };
+  const loaders = {
+    listActivities: (courseId, termId) => listActivities(courseId, termId, { forceRemote: actualizar }),
+    listGradesForCourse: (courseId, termId) => listGradesForCourse(courseId, termId, { forceRemote: actualizar }),
+    getTeacherStudents: (courseId) => getTeacherStudents(courseId, { forceRemote: actualizar }),
+    listGradesForActivity, listAttendanceForCourseDate
+  };
   if (actualizar) cacheCalificar.limpiar(ambitoCalificar(cacheContext, trimesterId));
   const previousActivityId = container.querySelector("[data-student-grade-modal]")?.dataset.activityId;
   const previousListScrollTop = container.querySelector(".grade-list-rows")?.scrollTop || 0;

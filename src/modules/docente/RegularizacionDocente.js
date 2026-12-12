@@ -315,7 +315,7 @@ export async function renderRegularization(context) {
     .filter(Boolean)
     .sort((a, b) => Number(b.updatedAt || 0) - Number(a.updatedAt || 0))[0] || null;
   const refreshAllRegularization = async () => {
-    await Promise.all(courses.map((course) => refreshTeacherNotesSnapshot(context, course, teacherState.trimesterId)));
+    await Promise.all(courses.map((course) => refreshTeacherNotesSnapshot(context, course, teacherState.trimesterId, { forceRemote: true })));
   };
 
   if (!availableSnapshots.length) {

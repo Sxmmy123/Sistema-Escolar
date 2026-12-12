@@ -3,10 +3,12 @@ import test, { before, after } from "node:test";
 import vm from "node:vm";
 import { readFile } from "node:fs/promises";
 import { crearCacheSesionPrivada } from "../src/services/cacheSesionPrivada.js";
+import { crearCacheRecursosDocente } from "../src/services/cacheRecursosDocente.js";
 import { CACHE_MAX_AGE, cacheVigente, limpiarDatosPrivados, revisionCachePrivada } from "../src/services/cachePrivada.js";
 import { cargarVistaDocente } from "../src/modules/docente/CargaVistaDocente.js";
 import { claveCache, establecerConfiguracion } from "../src/services/rutasFirestore.js";
 import { DAYS, findSubject, periodsForCourse } from "../src/data/catalog.js";
+import { normalizarEstadoAsistencia } from "../src/services/calculoAcademico.js";
 
 const original = new Map(["document", "sessionStorage", "localStorage"].map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
 const store = () => {
@@ -156,7 +158,7 @@ async function scheduleService(getSchedule, DateClass = Date) {
     .replace(/^\uFEFF/, "").replace(/^import[\s\S]*?;\r?\n/gm, "").replace(/^export \{[^}]*\};?\r?$/gm, "").replace(/^export /gm, "");
   const storage = store();
   return vm.runInNewContext(`${source}; ({ getTeacherScheduleRows, refreshTeacherScheduleCache, todayDayId })`, {
-    crearCacheSesionPrivada: () => crearCacheSesionPrivada({ storage: () => storage }), claveCache, cacheVigente, revisionCachePrivada, getSchedule, DAYS, findSubject, periodsForCourse,
+    crearCacheSesionPrivada: () => crearCacheSesionPrivada({ storage: () => storage }), crearCacheRecursosDocente, claveCache, cacheVigente, revisionCachePrivada, getSchedule, DAYS, findSubject, periodsForCourse,
     Date: DateClass, auth: { currentUser: { uid: "horario-prueba" } }
   });
 }
@@ -343,4 +345,164 @@ test("la copia en memoria caduca igual que la copia persistida", () => {
   const cache = crearCacheSesionPrivada({ storage: () => { throw new Error("sin storage"); } });
   cache.write("notas", { updatedAt: Date.now() - CACHE_MAX_AGE - 1, data: "privado" });
   assert.equal(cache.read("notas"), null);
+});
+
+test("Notas y alertas comparten cuatro lecturas, incluso si se abren simultaneamente", async () => {
+  let reads = 0;
+  const cache = crearCacheRecursosDocente({ scope: () => ["docente", "2026", 0] });
+  const load = () => Promise.all(["students", "activities", "grades", "attendance"].map((type) =>
+    cache.read(type, "cuarto_a", "t1", async () => { reads++; return [{ id: type }]; })));
+  const [notes, alerts] = await Promise.all([load(), load()]);
+  assert.deepEqual(notes, alerts);
+  assert.equal(reads, 4);
+  await load();
+  assert.equal(reads, 4);
+});
+
+test("los recursos separan alumno, curso, trimestre, docente y gestion y caducan en un minuto", async () => {
+  let scope = ["a", "2026"], clock = 1000, reads = 0;
+  const cache = crearCacheRecursosDocente({ scope: () => scope, now: () => clock });
+  const load = async () => [++reads];
+  await cache.read("grades", "cuarto_a", "t1", load);
+  assert.equal(cache.peek("grades", "cuarto_a", "t2"), null);
+  assert.equal(cache.peek("grades", "quinto_a", "t1"), null);
+  assert.equal(cache.peek("activities", "cuarto_a", "t1"), null);
+  await cache.read("grades", "cuarto_a", "t1", load, { forceRemote: true });
+  assert.equal(reads, 2);
+  clock += 60000;
+  assert.equal(cache.peek("grades", "cuarto_a", "t1"), null);
+  await cache.read("grades", "cuarto_a", "t1", load);
+  scope = ["b", "2026"];
+  assert.equal(cache.peek("grades", "cuarto_a", "t1"), null);
+  await cache.read("grades", "cuarto_a", "t1", load);
+  scope = ["b", "2027"];
+  assert.equal(cache.peek("grades", "cuarto_a", "t1"), null);
+  limpiarDatosPrivados([]);
+});
+
+test("guardar durante una consulta conserva la nota confirmada y descarta la respuesta anterior", async () => {
+  const cache = crearCacheRecursosDocente({ scope: () => ["a", "2026", revisionCachePrivada()] });
+  await cache.read("grades", "cuarto_a", "t1", async () => [{ id: "nota", nota: 60 }]);
+  let finish;
+  const pending = cache.read("grades", "cuarto_a", "t1", () => new Promise((resolve) => { finish = resolve; }), { forceRemote: true });
+  await new Promise((resolve) => setImmediate(resolve));
+  cache.update("grades", "cuarto_a", "t1", () => [{ id: "nota", nota: 95 }]);
+  finish([{ id: "nota", nota: 60 }]);
+  assert.equal((await pending)[0].nota, 95);
+  assert.equal(cache.peek("grades", "cuarto_a", "t1")[0].nota, 95);
+});
+
+test("una escritura durante la primera carga repite la lectura sin bloquearse", async () => {
+  const cache = crearCacheRecursosDocente({ scope: () => ["a", "2026"] });
+  let finish, calls = 0;
+  const pending = cache.read("grades", "cuarto_a", "t1", () => {
+    calls++;
+    return calls === 1 ? new Promise((resolve) => { finish = resolve; }) : [{ nota: 99 }];
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  cache.update("grades", "cuarto_a", "t1", (rows) => rows);
+  finish([{ nota: 50 }]);
+  assert.equal((await pending)[0].nota, 99);
+  assert.equal(calls, 2);
+});
+
+test("fallar, salir o cambiar gestion durante una descarga no conserva datos privados", async () => {
+  let scope = ["a", "2026", revisionCachePrivada()];
+  const cache = crearCacheRecursosDocente({ scope: () => scope });
+  await assert.rejects(cache.read("grades", "c", "t1", async () => { throw new Error("sin red"); }), /sin red/);
+  assert.deepEqual(await cache.read("grades", "c", "t1", async () => [80]), [80]);
+  let finish;
+  const pending = cache.read("grades", "c", "t1", () => new Promise((resolve) => { finish = resolve; }), { forceRemote: true });
+  await new Promise((resolve) => setImmediate(resolve));
+  scope = ["a", "2027", revisionCachePrivada()];
+  finish([80]);
+  await assert.rejects(pending, /sesion o la gestion/);
+  assert.equal(cache.peek("grades", "c", "t1"), null);
+  await cache.read("grades", "c", "t1", async () => [90]);
+  limpiarDatosPrivados([]);
+  assert.equal(cache.peek("grades", "c", "t1"), null);
+});
+
+test("limpiar la cache invalida tambien una consulta pendiente aunque el UID no cambie", async () => {
+  const cache = crearCacheRecursosDocente({ scope: () => ["a", "2026"] });
+  let finish;
+  const pending = cache.read("grades", "c", "t1", () => new Promise((resolve) => { finish = resolve; }));
+  await new Promise((resolve) => setImmediate(resolve));
+  cache.clear();
+  finish([90]);
+  await assert.rejects(pending, /sesion o la gestion/);
+  assert.equal(cache.peek("grades", "c", "t1"), null);
+});
+
+test("la vista muestra trimestres disponibles sin esperar los restantes y conserva parciales ante error", async () => {
+  const draws = [];
+  let finish;
+  const pending = cargarVistaDocente({ container: {}, isCurrent: () => true, readCache: async () => [null, null, null], complete: () => false,
+    refresh: (progress) => { progress([{ students: [{ id: "a" }] }, null, null]); return new Promise((resolve, reject) => { finish = reject; }); },
+    draw: (data, state) => draws.push({ data, state }) });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(draws.at(-1).data[0].students[0].id, "a");
+  assert.equal(draws.at(-1).state.loading, true);
+  finish(new Error("sin red"));
+  await pending;
+  assert.equal(draws.at(-1).data[0].students[0].id, "a");
+  assert.match(draws.at(-1).state.error, /carga/);
+});
+
+test("un progreso tardio no reemplaza el error de tiempo agotado ni una pantalla abandonada", async () => {
+  let progress;
+  const draws = [];
+  await cargarVistaDocente({ container: {}, isCurrent: () => true, readCache: async () => null, timeoutMs: 5,
+    refresh: (callback) => { progress = callback; return new Promise(() => {}); }, draw: (data, state) => draws.push({ data, state }) });
+  const count = draws.length;
+  progress([{ students: [{ id: "viejo" }] }]);
+  assert.equal(draws.length, count);
+  assert.match(draws.at(-1).state.error, /conectar/);
+});
+
+async function academicService() {
+  const source = (await readFile(new URL("../src/services/teacherData.js", import.meta.url), "utf8"))
+    .replace(/^\uFEFF/, "").replace(/^import[\s\S]*?;\r?\n/gm, "").replace(/^export \{[^}]*\};?\r?$/gm, "").replace(/^export /gm, "");
+  const storage = store(), reads = [], user = { currentUser: { uid: "academic-a" } };
+  const activity = { id: "h", cursoId: "cuarto_a", materiaId: "matematica", trimestreId: "t1", tipo: "tarea", titulo: "Tarea", fecha: "2026-02-02" };
+  const data = {
+    actividades: [activity],
+    calificaciones: [{ id: "g", cursoId: "cuarto_a", trimestreId: "t1", actividadId: "h", alumnoId: "a", nota: 80, estadoEntrega: "tardia" }],
+    asistencias: [{ id: "r", cursoId: "cuarto_a", trimestreId: "t1", alumnoId: "a", fecha: activity.fecha, estado: "presente" }]
+  };
+  const service = vm.runInNewContext(`${source}; ({ getTeacherStudents, listActivities, listGradesForCourse, listAttendanceForCourse, getTeacherNotesSnapshot, refreshTeacherNotesSnapshot, upsertTeacherNotesSnapshotGrade, upsertTeacherAttendanceSnapshot, removeTeacherNotesSnapshotActivity })`, {
+    crearCacheSesionPrivada: () => crearCacheSesionPrivada({ storage: () => storage }), crearCacheRecursosDocente,
+    claveCache, cacheVigente, revisionCachePrivada, normalizarEstadoAsistencia, Date, auth: user, firestore: {}, gestionActual: () => "2026",
+    listStudents: async () => { reads.push("students"); return [{ id: "a", cursoId: "cuarto_a", nombre: "Ana", activo: true }]; },
+    coleccionGestion: (_, name) => ({ name }), where: (field, op, value) => ({ field, op, value }), query: (ref) => ref,
+    getDocs: async ({ name }) => { reads.push(name); return { docs: data[name].map(({ id, ...value }) => ({ id, data: () => value })) }; }
+  });
+  return { service, reads, user, activity, context: { uid: user.currentUser.uid }, course: { id: "cuarto_a" } };
+}
+
+test("el servicio real de Notas reutiliza consultas ya iniciadas por Panel y alertas", async () => {
+  const { service, reads, context, course } = await academicService();
+  await Promise.all([
+    service.refreshTeacherNotesSnapshot(context, course, "t1"),
+    service.getTeacherStudents(course.id), service.listActivities(course.id, "t1"),
+    service.listGradesForCourse(course.id, "t1"), service.listAttendanceForCourse(course.id, "t1")
+  ]);
+  assert.equal(reads.length, 4);
+  const snapshot = await service.getTeacherNotesSnapshot(context, course, "t1");
+  assert.equal(snapshot.gradesList[0].nota, 80);
+  await service.refreshTeacherNotesSnapshot(context, course, "t1", { forceRemote: true });
+  assert.equal(reads.length, 8);
+});
+
+test("guardar una nota o asistencia actualiza tambien los recursos reutilizados sin consultas nuevas", async () => {
+  const { service, reads, context, course, activity, user } = await academicService();
+  await service.refreshTeacherNotesSnapshot(context, course, "t1");
+  service.upsertTeacherNotesSnapshotGrade(context, activity, { id: "g", alumnoId: "a", nota: 95 });
+  assert.equal((await service.listGradesForCourse(course.id, "t1"))[0].nota, 95);
+  assert.equal((await service.listGradesForCourse(course.id, "t1"))[0].estadoEntrega, "tardia");
+  service.upsertTeacherAttendanceSnapshot(context, { id: "r", cursoId: course.id, trimestreId: "t1", alumnoId: "a", fecha: activity.fecha, estado: "licencia" });
+  assert.equal((await service.listAttendanceForCourse(course.id, "t1"))[0].estado, "permiso");
+  assert.equal(reads.length, 4);
+  user.currentUser = { uid: "otra-cuenta" };
+  await assert.rejects(service.getTeacherNotesSnapshot(context, course, "t1"), /sesion/);
 });

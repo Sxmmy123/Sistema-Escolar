@@ -41,9 +41,9 @@ test("actualizar boletin carga los alumnos una sola vez para los tres trimestres
     refreshSnapshot: async (context, course, trimestreId, options) => {
       assert.equal(context.uid, "docente-a");
       assert.equal(course.id, "cuarto_a");
-      assert.equal(options.students, alumnos);
+      assert.equal(await options.students, alumnos);
       trimestres.push(trimestreId);
-      return { students: options.students };
+      return { students: await options.students };
     }
   });
   assert.equal(lecturasAlumnos, 1);
@@ -51,7 +51,7 @@ test("actualizar boletin carga los alumnos una sola vez para los tres trimestres
   assert.equal(resultados.length, 3);
 });
 
-test("un curso vacio y un error de carga no provocan consultas de trimestres extra", async () => {
+test("un curso vacio no consulta y un fallo de alumnos se propaga en la carga paralela", async () => {
   let consultas = 0;
   const loaders = {
     loadStudents: async () => { throw new Error("Sin conexion"); },
@@ -59,5 +59,5 @@ test("un curso vacio y un error de carga no provocan consultas de trimestres ext
   };
   assert.deepEqual(await refreshTeacherBulletinSnapshot({}, null, loaders), []);
   await assert.rejects(refreshTeacherBulletinSnapshot({}, { id: "cuarto_a" }, loaders), /Sin conexion/);
-  assert.equal(consultas, 0);
+  assert.equal(consultas, 3);
 });

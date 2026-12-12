@@ -241,7 +241,7 @@ function markAlertViewed(item) {
   });
 }
 
-async function loadAcademic(force = false) {
+async function loadAcademic(force = false, forceRemote = false) {
   const uid = auth.currentUser?.uid || "";
   if (!uid) return;
   try {
@@ -257,7 +257,7 @@ async function loadAcademic(force = false) {
     academicError = "";
     loadingKey = key;
     renderNotifications();
-    const promise = loadTeacherAcademicAlerts(context, trimesterId)
+    const promise = loadTeacherAcademicAlerts(context, trimesterId, { forceRemote })
       .then((result) => {
         if (auth.currentUser?.uid !== uid) return;
         saveAcademicCache(uid, trimesterId, result);
@@ -391,7 +391,7 @@ export function bindTeacherNotifications(route) {
   });
   document.querySelectorAll('[data-action="open-menu"]').forEach((button) => button.addEventListener("click", () => setOpen(false), { signal }));
   panel.querySelector("[data-teacher-alert-close]")?.addEventListener("click", () => setOpen(false), { signal });
-  panel.querySelector("[data-teacher-alert-refresh]")?.addEventListener("click", () => loadAcademic(true), { signal });
+  panel.querySelector("[data-teacher-alert-refresh]")?.addEventListener("click", () => loadAcademic(true, true), { signal });
   panel.addEventListener("click", (event) => {
     const button = event.target.closest("[data-teacher-alert-id]");
     const item = activeAlerts.get(button?.dataset.teacherAlertId);

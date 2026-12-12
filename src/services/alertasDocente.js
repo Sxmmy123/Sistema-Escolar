@@ -1,25 +1,28 @@
-import { coleccionGestion, documentoSeguimiento, gestionActual } from "./rutasFirestore.js";
+import { documentoSeguimiento, gestionActual } from "./rutasFirestore.js";
 import { arrayUnion, collection, getDocs, query, serverTimestamp, setDoc, where, writeBatch } from "firebase/firestore";
 import { auth, firestore } from "../firebase/client.js";
 import { calculateTeacherAlerts } from "./calcularAlertasDocente.js";
 import { localDateIso } from "./comunicadosDocentes.js";
-import { listarAlumnosMatriculados } from "./matriculas.js";
+import { getTeacherStudents, listActivities, listAttendanceForCourse, listGradesForCourse } from "./teacherData.js";
+import { revisionCachePrivada } from "./cachePrivada.js";
 
 function rows(snapshot) {
   return snapshot.docs.map((item) => ({ id: item.id, ...item.data() }));
 }
 
-export async function loadTeacherAcademicAlerts(context, trimesterId = "t1") {
+export async function loadTeacherAcademicAlerts(context, trimesterId = "t1", options = {}) {
   const courseIds = [...new Set((context?.courses || []).map((course) => course.id))];
   const uid = auth.currentUser?.uid || "";
   const today = localDateIso();
+  const year = gestionActual(), revision = revisionCachePrivada();
   if (!uid || !courseIds.length) return { absences: [], studentAlerts: [], seenKeys: [], today };
 
-  const [students, attendanceSnap, activitiesSnap, gradesSnap, followUpsResult] = await Promise.all([
-    Promise.all(courseIds.map((id) => listarAlumnosMatriculados(id, { soloActivos: true }))).then((groups) => groups.flat()),
-    getDocs(query(coleccionGestion(firestore, "asistencias"), where("cursoId", "in", courseIds), where("trimestreId", "==", trimesterId))),
-    getDocs(query(coleccionGestion(firestore, "actividades"), where("cursoId", "in", courseIds), where("trimestreId", "==", trimesterId))),
-    getDocs(query(coleccionGestion(firestore, "calificaciones"), where("cursoId", "in", courseIds), where("trimestreId", "==", trimesterId))),
+  const allCourses = (load) => Promise.all(courseIds.map(load)).then((groups) => groups.flat());
+  const [students, attendance, activities, grades, followUpsResult] = await Promise.all([
+    allCourses((id) => getTeacherStudents(id, options)),
+    allCourses((id) => listAttendanceForCourse(id, trimesterId, options)),
+    allCourses((id) => listActivities(id, trimesterId, options)),
+    allCourses((id) => listGradesForCourse(id, trimesterId, options)),
     getDocs(query(collection(firestore, "usuarios", uid, "seguimientos"), where("gestionId", "==", gestionActual()), where("trimestreId", "==", trimesterId)))
       .then((snapshot) => ({ rows: rows(snapshot), unavailable: false }))
       .catch((error) => {
@@ -27,11 +30,11 @@ export async function loadTeacherAcademicAlerts(context, trimesterId = "t1") {
         return { rows: [], unavailable: true };
       })
   ]);
+  if (uid !== auth.currentUser?.uid || year !== gestionActual() || revision !== revisionCachePrivada()) throw new Error("La sesion o la gestion cambio.");
 
   return {
     ...calculateTeacherAlerts({
-      students, attendance: rows(attendanceSnap),
-      activities: rows(activitiesSnap), grades: rows(gradesSnap),
+      students, attendance, activities, grades,
       followUps: followUpsResult.rows, courses: context.courses, trimesterId, today
     }),
     today,

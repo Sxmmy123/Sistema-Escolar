@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   activityHasGrades, attendanceScore, calculateCourseTerm, calculateSubjectTerm,
-  deliveryStateForActivity, gradeByActivityAndStudent, responsibilityContribution
+  deliveryStateForActivity, gradeByActivityAndStudent, responsibilityContribution, prepararAsistencia,
+  attendanceStateForDate, punctualityScore, calculateStudentTerm
 } from "../src/services/calculoAcademico.js";
 import { calculateSubjectTerm as teacherSubjectTerm } from "../src/modules/docente/AcademicoDocente.js";
 import { fechaEscolarIso } from "../src/services/fechaEscolar.js";
@@ -13,6 +14,30 @@ const student = { id: "a", cursoId: "cuarto_a", activo: true };
 const task = { id: "tarea", cursoId: "cuarto_a", materiaId: "matematica", trimestreId: "t2", tipo: "tarea", fecha: "2026-09-22", estadoRevision: "cerrada" };
 const attendance = [{ alumnoId: "a", cursoId: "cuarto_a", trimestreId: "t2", fecha: task.fecha, estado: "presente" }];
 const grade = { actividadId: task.id, alumnoId: "a", nota: 80, valor: 80, estadoEntrega: "a_tiempo", fechaEntrega: task.fecha };
+
+test("el indice de asistencia conserva porcentajes, licencias, duplicados y registros incompletos", () => {
+  const records = [
+    ...attendance,
+    { ...attendance[0], fecha: "2026-09-23", estado: "atraso" },
+    { ...attendance[0], fecha: "2026-09-24", estado: "licencia" },
+    { ...attendance[0], fecha: "2026-09-25", estado: "falta" },
+    { ...attendance[0], estado: "falta" },
+    { ...attendance[0], alumnoId: "b", estado: "" },
+    { ...attendance[0], fecha: "" }
+  ];
+  const indexed = prepararAsistencia(records);
+  assert.equal(prepararAsistencia(indexed), indexed);
+  for (const id of ["a", "b", "sin-registro"]) {
+    assert.equal(attendanceScore(id, indexed), attendanceScore(id, records));
+    assert.equal(punctualityScore(id, indexed), punctualityScore(id, records));
+    for (const date of [task.fecha, "2026-09-23", "2026-09-24", "sin-fecha", ""]) {
+      assert.equal(attendanceStateForDate(id, date, indexed), attendanceStateForDate(id, date, records));
+    }
+  }
+  const map = gradeByActivityAndStudent([grade]);
+  assert.deepEqual(calculateStudentTerm(student, [task], map, indexed), calculateStudentTerm(student, [task], map, records));
+  assert.deepEqual(records[0], attendance[0]);
+});
 
 test("docente y alumno usan exactamente el mismo calculo academico", () => {
   assert.equal(teacherSubjectTerm, calculateSubjectTerm);

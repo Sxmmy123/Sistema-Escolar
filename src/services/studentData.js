@@ -3,7 +3,7 @@ import { collection, doc, getDoc, getDocs, onSnapshot, query, serverTimestamp, u
 import { findCourse, findSubject, SUBJECTS } from "../data/catalog.js";
 import { auth, firestore } from "../firebase/client.js";
 import { actividadPendienteRegularizacion } from "./revisionActividad.js";
-import { calculateSubjectTerm, gradeByActivityAndStudent, isAttendanceValue, isMaterialActivity } from "./calculoAcademico.js";
+import { calculateSubjectTerm, gradeByActivityAndStudent, isAttendanceValue, isMaterialActivity, prepararAsistencia } from "./calculoAcademico.js";
 import { fechaEscolarIso } from "./fechaEscolar.js";
 import { studentIdFromProfile } from "./identidadAlumno.js";
 import { alumnoConMatricula } from "./matriculas.js";
@@ -41,13 +41,14 @@ export async function getStudentContext(clients = defaultClients) {
 
 export function buildBulletin({ student, activities, grades, attendance, trimesterId }) {
   const gradesMap = gradeByActivityAndStudent(grades);
+  const attendanceData = prepararAsistencia(attendance);
   return SUBJECTS.map((subject) => ({
     subjectId: subject.id,
     subjectName: subject.nombre,
     subjectShort: subject.corto || subject.nombre,
     color: subject.color,
     trimesterId,
-    ...calculateSubjectTerm(student, subject.id, activities, gradesMap, attendance)
+    ...calculateSubjectTerm(student, subject.id, activities, gradesMap, attendanceData)
   }));
 }
 

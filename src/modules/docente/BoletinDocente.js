@@ -12,6 +12,7 @@ import {
   gradeByActivityAndStudent,
   gradeTone,
   isSaberActivity,
+  prepararAsistencia,
   studentActivityGrade
 } from "./AcademicoDocente.js";
 import { teacherState } from "./EstadoDocente.js";
@@ -93,7 +94,7 @@ function renderBulletinTable({ course, students, snapshotsByTerm, cacheMetas }) 
       if (!subjects.has(activity.materiaId)) subjects.set(activity.materiaId, []);
       subjects.get(activity.materiaId).push(activity);
     }
-    return [id, { subjects, gradesMap: gradeByActivityAndStudent(snapshot.gradesList || []), attendanceRows: snapshot.attendanceRows || [] }];
+    return [id, { subjects, gradesMap: gradeByActivityAndStudent(snapshot.gradesList || []), attendanceRows: prepararAsistencia(snapshot.attendanceRows || []) }];
   }));
   const rows = sortStudentsByName(students).map((student, index) => {
     const termAverages = [];
@@ -167,7 +168,7 @@ export async function renderBulletin(context, { readCache = getTeacherNotesSnaps
       (!teacherState.context?.uid || teacherState.context.uid === context.uid),
     readCache: () => Promise.all(TRIMESTERS.map((trimester) => readCache(context, course, trimester.id))),
     complete: (snapshots) => snapshots?.length === TRIMESTERS.length && snapshots.every(Boolean),
-    refresh: () => refresh(context, course),
+    refresh: (onProgress) => refresh(context, course, { forceRemote: force, onProgress }),
     draw: (snapshots, status) => renderBulletinContent(context, course, snapshots || [], { ...status, reload })
   });
 }

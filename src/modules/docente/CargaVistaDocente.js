@@ -29,6 +29,7 @@ export async function cargarVistaDocente({ container, isCurrent, readCache, refr
   const current = () => requests.get(container) === request && revision === revisionCachePrivada() && isCurrent();
   let cached = null;
   let timer;
+  let acceptingProgress = true;
   try {
     cached = await readCache();
     if (!current()) return;
@@ -38,7 +39,11 @@ export async function cargarVistaDocente({ container, isCurrent, readCache, refr
     }
     draw(cached, { loading: true });
     const result = await Promise.race([
-      refresh(),
+      refresh((partial) => {
+        if (!acceptingProgress || !current()) return;
+        cached = partial;
+        draw(partial, { loading: true });
+      }),
       new Promise((_, reject) => {
         timer = setTimeout(() => reject(Object.assign(new Error("Carga agotada"), { code: "deadline-exceeded" })), timeoutMs);
       })
@@ -47,6 +52,7 @@ export async function cargarVistaDocente({ container, isCurrent, readCache, refr
   } catch (error) {
     if (current()) draw(cached, { error: mensajeErrorCarga(error) });
   } finally {
+    acceptingProgress = false;
     clearTimeout(timer);
   }
 }

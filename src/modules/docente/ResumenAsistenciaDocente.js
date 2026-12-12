@@ -14,7 +14,7 @@ function summaryError(error) {
   return "No se pudo actualizar el resumen de asistencia. Intenta nuevamente.";
 }
 
-export async function renderSummary(context, { readCache = getTeacherSummarySnapshot, refresh = refreshTeacherSummarySnapshot } = {}) {
+export async function renderSummary(context, { readCache = getTeacherSummarySnapshot, refresh = refreshTeacherSummarySnapshot, force = false } = {}) {
   const container = document.querySelector("[data-teacher-summary]");
   const course = selectedCourse(context);
   if (!container) return;
@@ -32,14 +32,13 @@ export async function renderSummary(context, { readCache = getTeacherSummarySnap
     teacherState.trimesterId === trimesterId && selectedCourse(context)?.id === course.id &&
     (!teacherState.context?.uid || teacherState.context.uid === context.uid);
   let cached = null;
-  const reload = () => renderSummary(context, { readCache, refresh });
+  const reload = () => renderSummary(context, { readCache, refresh, force: true });
   const draw = (snapshot, status = {}) => renderSummaryContent(context, course, trimester, snapshot, { ...status, reload });
-  draw(null, { loading: true });
   try {
     cached = await readCache(context, course, trimesterId);
     if (!isCurrent()) return;
-    if (cached) draw(cached, { loading: true });
-    const snapshot = await refresh(context, course, trimesterId);
+    draw(cached, { loading: true });
+    const snapshot = await refresh(context, course, trimesterId, { forceRemote: force });
     if (isCurrent()) draw(snapshot);
   } catch (error) {
     if (isCurrent()) draw(cached, { error: summaryError(error) });

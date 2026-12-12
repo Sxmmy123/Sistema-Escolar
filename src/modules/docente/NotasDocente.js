@@ -4,7 +4,7 @@ import { emptyState, escapeHtml, refreshIcons, teacherModuleHeading } from "./Ut
 import { selectedCourse, sortStudentsByName } from "./ComunDocente.js";
 import { DELIVERY_STATES, deleteActivity, getTeacherDataCacheMeta, getTeacherNotesSnapshot, refreshTeacherNotesSnapshot, removeTeacherNotesSnapshotActivity, saveGrade, saveInternalActivity, updateActivity, upsertTeacherNotesSnapshotActivity, upsertTeacherNotesSnapshotGrade } from "../../services/teacherData.js";
 import { findSubject } from "../../data/catalog.js";
-import { activityHasGrades, attendanceStateForDate, calculateStudentTerm, deliveryStateForGrade, gradeByActivityAndStudent, gradeTone, isMaterialActivity, isSaberActivity, studentActivityGrade } from "./AcademicoDocente.js";
+import { activityHasGrades, attendanceStateForDate, calculateStudentTerm, deliveryStateForGrade, gradeByActivityAndStudent, gradeTone, isMaterialActivity, isSaberActivity, prepararAsistencia, studentActivityGrade } from "./AcademicoDocente.js";
 import { openTeacherNotesPrintModal } from "./imprimirNotasDocente.js";
 import { cargarVistaDocente } from "./CargaVistaDocente.js";
 
@@ -140,7 +140,7 @@ export async function renderNotes(context, { readCache = getTeacherNotesSnapshot
       teacherState.trimesterId === activeTrimesterId && selectedCourse(context)?.id === course.id &&
       (!teacherState.context?.uid || teacherState.context.uid === context.uid),
     readCache: () => readCache(context, course, activeTrimesterId),
-    refresh: () => refresh(context, course, activeTrimesterId),
+    refresh: () => refresh(context, course, activeTrimesterId, { forceRemote: force }),
     draw: (snapshot, status) => renderNotesContent(context, course, activeTrimesterId, snapshot, { ...status, reload })
   });
 }
@@ -158,6 +158,7 @@ function renderNotesContent(context, course, activeTrimesterId, notesSnapshot, {
           trimester: selectedTrimester().label,
           detail: loading ? "Cargando notas..." : "Notas no disponibles"
         })}
+        ${loading ? `<div aria-hidden="true" class="mt-5 overflow-hidden rounded-lg border border-slate-200 motion-safe:animate-pulse"><div class="grid grid-cols-4 gap-3 bg-slate-50 p-3"><span class="col-span-2 h-4 rounded bg-slate-200"></span><span class="h-4 rounded bg-slate-200"></span><span class="h-4 rounded bg-slate-200"></span></div>${Array.from({ length: 5 }, () => `<div class="grid grid-cols-4 gap-3 border-t border-slate-100 p-3"><span class="col-span-2 h-3 rounded bg-slate-100"></span><span class="h-3 rounded bg-slate-100"></span><span class="h-3 rounded bg-slate-100"></span></div>`).join("")}</div>` : ""}
         ${error ? `<p role="alert" class="mt-3 text-sm text-red-700">${escapeHtml(error)}</p>` : ""}
         <button type="button" data-refresh-notes-cache ${loading ? "disabled" : ""} class="mt-4 inline-flex items-center gap-2 rounded-2xl bg-school-navy px-4 py-3 text-sm font-black text-white shadow-soft transition hover:bg-school-green disabled:opacity-50">
           ${icon(loading ? "loader-2" : "refresh-cw", "h-4 w-4")} ${loading ? "Cargando notas..." : "Reintentar"}
@@ -169,6 +170,7 @@ function renderNotesContent(context, course, activeTrimesterId, notesSnapshot, {
     return;
   }
   const { students = [], activities = [], gradesList = [], attendanceRows = [] } = notesSnapshot;
+  const attendanceData = prepararAsistencia(attendanceRows);
   const studentsByName = sortStudentsByName(students);
   const visibleActivities = activities.filter((item) => course.materias.includes(item.materiaId));
   const availableSubjects = course.materias.filter(Boolean);
@@ -290,10 +292,10 @@ function renderNotesContent(context, course, activeTrimesterId, notesSnapshot, {
     "Situacion"
   ];
   const longestNotesHeader = notesHeaderTitles.reduce((longest, title) => Math.max(longest, String(title || "").length), 0);
-  const notesHeaderHeight = Math.max(144, Math.min(360, (longestNotesHeader * 6) + 28));
+  const notesHeaderHeight = Math.max(144, Math.min(220, (longestNotesHeader * 4) + 20));
   const notesHeaderCell = "w-12 px-1 py-1 align-middle font-semibold";
   const verticalHeaderLabel = (label) => `
-    <span class="inline-flex h-full w-full items-center justify-center whitespace-nowrap text-[10px] font-semibold leading-none [writing-mode:vertical-rl] rotate-180" title="${escapeHtml(label)}">
+    <span class="block h-full w-full whitespace-normal break-words text-center text-[10px] font-semibold leading-tight [writing-mode:vertical-rl] rotate-180" title="${escapeHtml(label)}">
       ${escapeHtml(label)}
     </span>
   `;
@@ -432,7 +434,7 @@ function renderNotesContent(context, course, activeTrimesterId, notesSnapshot, {
               const serExtraValues = serCriteria.filter((item) => gradesMap[item.id]?.[student.id]).map((item) => studentActivityGrade(item, student.id, gradesMap));
               const autoGradeRecord = autoGradeActivity.id ? gradesMap[autoGradeActivity.id]?.[student.id] : null;
               const autoGrade = autoGradeRecord?.nota ?? null;
-              const calc = calculateStudentTerm(student, subjectActivities, gradesMap, attendanceRows, serExtraValues, autoGrade);
+              const calc = calculateStudentTerm(student, subjectActivities, gradesMap, attendanceData, serExtraValues, autoGrade);
               const rowSurface = index % 2 ? "bg-white" : "bg-slate-50/55";
               return `
                  <tr data-teacher-alert-student="${student.id}" class="${rowSurface}">
@@ -585,7 +587,7 @@ function renderNotesContent(context, course, activeTrimesterId, notesSnapshot, {
           value: numericValue,
           estadoEntrega: previousGrade.estadoEntrega || "",
           fechaEntrega: previousGrade.fechaEntrega || "",
-          asistenciaActividad: previousGrade.asistenciaActividad || attendanceStateForDate(student.id, activity.fecha, attendanceRows)
+          asistenciaActividad: previousGrade.asistenciaActividad || attendanceStateForDate(student.id, activity.fecha, attendanceData)
         });
         upsertTeacherNotesSnapshotGrade(context, activity, savedGrade);
         delete teacherState.notesEditDrafts[draft.key];
