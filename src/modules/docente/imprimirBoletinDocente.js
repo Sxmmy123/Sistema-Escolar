@@ -15,18 +15,6 @@ const SCHOOL_NAME = "ECOLOGICA NUEVA BOLIVIA";
 const SCHOOL_LEVEL = "PRIMARIA COMUNITARIA VOCACIONAL";
 const DIRECTOR_NAME = "MSC. SAMUEL RONAL MENDOZA CALLE";
 
-const SUBJECT_CODES = {
-  matematica: "MAT",
-  lenguaje: "LEN",
-  ciencias_naturales: "CNA",
-  ciencias_sociales: "CSO",
-  educacion_fisica: "EFD",
-  religion: "REL",
-  musica: "MUS",
-  artes_plasticas: "APV",
-  tecnica_tecnologica: "TT"
-};
-
 function normalizeText(value) {
   return String(value || "")
     .normalize("NFD")
@@ -85,70 +73,60 @@ function gradeCell(value, extraClass = "", rowSpan = 1) {
 }
 
 function summaryLabel(trimesterIds) {
-  if (trimesterIds.length === 3) return "PROM. ANUAL";
-  if (trimesterIds.length === 2) return "PROM. ACUM.";
-  return "PROM. TRIM.";
+  if (trimesterIds.length === 3) return "PROMEDIO ANUAL";
+  return "PROMEDIO ACUMULADO";
 }
 
 function bulletinSheet(payload, trimesterIds, { students, offset = 0, pageNumber = 1, pageCount = 1 }) {
   const subjects = SUBJECTS;
   const info = courseInfo(payload.course);
   const baseUrl = import.meta.env.BASE_URL || "/";
-  const logoUrl = `${window.location.origin}${baseUrl}images/logo-nueva-bolivia.png`;
+  const logoUrl = new URL(`${baseUrl}images/logo-nueva-bolivia.png`, window.location.href).href;
   const year = gestionActual();
-  const subjectColumnCount = subjects.length + 1;
   const termCount = trimesterIds.length;
   const stackedTerms = termCount > 1;
-  const noteColumnCount = stackedTerms ? subjectColumnCount : Math.max(1, termCount * subjectColumnCount);
-  const nameWidth = termCount === 1 ? "38%" : "30%";
+  const fullSpan = 2 + subjects.length + 1 + (stackedTerms ? 2 : 0);
+  const selectedTerm = TRIMESTERS.find((item) => item.id === trimesterIds[0]);
 
   return `
-    <section class="bulletin-print-page terms-${termCount}" style="--note-columns:${noteColumnCount};--name-width:${nameWidth}">
-      <header class="document-header">
-        <div class="document-heading">
-          <div class="school-brand">
-            <img src="${escapeHtml(logoUrl)}" alt="Escudo">
-            <div><small>UNIDAD EDUCATIVA</small><strong>${SCHOOL_NAME}</strong></div>
-          </div>
-          <div class="document-title">BOLETIN CENTRALIZADOR <span>GESTION: ${year} &nbsp; · &nbsp; HOJA ${pageNumber} DE ${pageCount}</span></div>
-        </div>
-        <div class="document-info">
-          <div><b>NIVEL:</b> ${SCHOOL_LEVEL}</div>
-          <div><b>CURSO:</b> ${escapeHtml(info.grade)} &nbsp; <b>PARALELO:</b> ${escapeHtml(info.parallel)}</div>
-          <div><b>DIRECTOR(A):</b> ${DIRECTOR_NAME}</div>
-          <div><b>MAESTRA(O):</b> ${escapeHtml(normalizeText(payload.teacherName || "DOCENTE"))}</div>
-        </div>
-      </header>
-
+    <section class="bulletin-print-page terms-${termCount}">
       <table class="bulletin-table">
         <colgroup>
           <col class="number-column"><col class="name-column">
           ${stackedTerms ? '<col class="trimester-column">' : ""}
-          <col span="${noteColumnCount}" class="note-column"><col class="summary-column">
+          <col span="${subjects.length}" class="note-column"><col class="average-column">
+          ${stackedTerms ? '<col class="summary-column">' : ""}
         </colgroup>
         <thead>
-          ${stackedTerms ? `<tr>
-            <th class="number-head">N°</th><th class="name-head">APELLIDOS Y NOMBRES</th>
-            <th class="trimester-label-head">TRIM.</th>
-            ${subjects.map((subject) => `<th class="subject-head" title="${escapeHtml(subject.nombre)}"><span>${escapeHtml(SUBJECT_CODES[subject.id] || subject.corto || subject.nombre.slice(0, 3))}</span></th>`).join("")}
-            <th class="term-average" title="Promedio trimestral"><span>PROM</span></th>
-            <th class="summary-head"><span>${summaryLabel(trimesterIds)}</span></th>
-          </tr>` : `
           <tr>
-            <th rowspan="2" class="number-head">N°</th>
-            <th rowspan="2" class="name-head">APELLIDOS Y NOMBRES</th>
-            ${trimesterIds.map((trimesterId) => {
-              const trimester = TRIMESTERS.find((item) => item.id === trimesterId);
-              return `<th colspan="${subjectColumnCount}" class="trimester-head term-${trimesterId}">${escapeHtml(normalizeText(trimester?.label || trimesterId))}</th>`;
-            }).join("")}
-            <th rowspan="2" class="summary-head"><span>${summaryLabel(trimesterIds)}</span></th>
+            <th colspan="${fullSpan}" class="record-heading">
+              <div class="brand-top"><span>BOLETIN CENTRALIZADOR</span><span data-bulletin-pagination>GESTION: ${year} · HOJA ${pageNumber} DE ${pageCount}</span></div>
+              <div class="record-meta">
+                <div class="wide-field"><strong>NIVEL:</strong><span>${SCHOOL_LEVEL}</span></div>
+                <div><strong>CURSO:</strong><span>${escapeHtml(info.grade)}</span></div>
+                <div class="wide-field"><strong>MAESTRA/O:</strong><span>${escapeHtml(normalizeText(payload.teacherName || "DOCENTE"))}</span></div>
+                <div><strong>PARALELO:</strong><span>${escapeHtml(info.parallel)}</span></div>
+              </div>
+            </th>
           </tr>
           <tr>
-            ${trimesterIds.map((trimesterId) => `
-              ${subjects.map((subject, subjectIndex) => `<th class="subject-head term-${trimesterId} ${subjectIndex === 0 ? "term-start" : ""}" title="${escapeHtml(subject.nombre)}"><span>${escapeHtml(SUBJECT_CODES[subject.id] || subject.corto || subject.nombre.slice(0, 3))}</span></th>`).join("")}
-              <th class="term-average term-${trimesterId}" title="Promedio trimestral"><span>PROM</span></th>
-            `).join("")}
-          </tr>`}
+            <th colspan="2" rowspan="2" class="school-block">
+              <span>UNIDAD EDUCATIVA</span>
+              <img src="${escapeHtml(logoUrl)}" alt="Escudo de la Unidad Educativa Ecologica Nueva Bolivia">
+              <strong>${SCHOOL_NAME}</strong>
+            </th>
+            ${stackedTerms ? '<th rowspan="2" class="trimester-label-head"><span>TRIMESTRE</span></th>' : ""}
+            <th colspan="${subjects.length}" class="grade-group">${stackedTerms ? "CALIFICACIONES POR AREA /100" : escapeHtml(normalizeText(selectedTerm?.label || trimesterIds[0])) + " · CALIFICACIONES /100"}</th>
+            <th rowspan="2" class="term-average-head"><span>PROMEDIO TRIMESTRAL</span></th>
+            ${stackedTerms ? `<th rowspan="2" class="summary-head"><span>${summaryLabel(trimesterIds)}</span></th>` : ""}
+          </tr>
+          <tr>
+            ${subjects.map((subject) => `<th class="subject-head"><span>${escapeHtml(normalizeText(subject.nombre))}</span></th>`).join("")}
+          </tr>
+          <tr>
+            <th class="number-head">N°</th><th class="name-head">APELLIDOS Y NOMBRES</th>
+            <th colspan="${fullSpan - 2}" class="thin-header"></th>
+          </tr>
         </thead>
           ${students.map((student, rowIndex) => {
             const termAverages = [];
@@ -168,14 +146,15 @@ function bulletinSheet(payload, trimesterIds, { students, offset = 0, pageNumber
               ${gradeCell(termAverage, `term-average term-${trimesterId}`)}
               ${termIndex === 0 ? gradeCell(average(termAverages), "summary-cell", termCount) : ""}
             </tr>`).join("")}</tbody>`;
-            return `<tbody class="student-group"><tr><td>${offset + rowIndex + 1}</td><td class="student-name">${escapeHtml(normalizeText(student.nombre))}</td>${termCells}${gradeCell(average(termAverages), "summary-cell")}</tr></tbody>`;
+            return `<tbody class="student-group"><tr><td>${offset + rowIndex + 1}</td><td class="student-name">${escapeHtml(normalizeText(student.nombre))}</td>${termCells}</tr></tbody>`;
           }).join("")}
       </table>
 
-      <div class="signatures">
-        <div><span></span><strong>${DIRECTOR_NAME}</strong><small>DIRECTOR UNIDAD EDUCATIVA ECOLOGICA NUEVA BOLIVIA</small></div>
+      ${stackedTerms ? `<p class="period-key">${trimesterIds.map((id) => `${TRIMESTERS.findIndex((item) => item.id === id) + 1}°: ${escapeHtml(TRIMESTERS.find((item) => item.id === id)?.label || id)}`).join(" &nbsp; · &nbsp; ")}</p>` : ""}
+      <footer class="signatures">
         <div><span></span><strong>${escapeHtml(normalizeText(payload.teacherName || "MAESTRA/O"))}</strong><small>MAESTRA/O RESPONSABLE DEL CURSO</small></div>
-      </div>
+        <div><span></span><strong>${DIRECTOR_NAME}</strong><small>DIRECTOR UNIDAD EDUCATIVA ECOLOGICA NUEVA BOLIVIA</small></div>
+      </footer>
     </section>
   `;
 }
@@ -183,7 +162,7 @@ function bulletinSheet(payload, trimesterIds, { students, offset = 0, pageNumber
 function printDocument(payload, trimesterIds) {
   const page = formatoCarta();
   const students = sortStudentsByName(payload.students || []);
-  const studentsPerPage = trimesterIds.length === 3 ? 8 : trimesterIds.length === 2 ? 11 : 16;
+  const studentsPerPage = trimesterIds.length === 3 ? 14 : 20;
   const pageCount = Math.max(1, Math.ceil(students.length / studentsPerPage));
   const sheets = Array.from({ length: pageCount }, (_, index) => bulletinSheet(payload, trimesterIds, {
     students: students.slice(index * studentsPerPage, (index + 1) * studentsPerPage),
@@ -196,56 +175,90 @@ function printDocument(payload, trimesterIds) {
       ${page.pagina}
       * { box-sizing: border-box; }
       html, body { margin: 0; padding: 0; background: #fff; color: #111; font-family: Arial, sans-serif; }
-      .bulletin-print-page { width: ${page.ancho}mm; max-width: 100%; break-after: page; page-break-after: always; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
-      .document-header { border: 1.4px solid #111; border-bottom: 0; break-inside: avoid; }
-      .document-heading { display: grid; grid-template-columns: 42% 58%; min-height: 20mm; }
-      .school-brand { display: flex; align-items: center; gap: 2mm; padding: 1.5mm 2mm; border-right: 1px solid #111; }
-      .school-brand img { width: 13mm; height: 13mm; object-fit: contain; }
-      .school-brand small { display: block; font-size: 10pt; font-weight: 700; }
-      .school-brand strong { display: block; margin-top: .8mm; font-size: 11pt; line-height: 1.15; }
-      .document-title { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1.5mm; padding: 1.5mm 2mm; text-align: center; font-size: 14pt; font-weight: 700; }
-      .document-title span { font-size: 10pt; font-weight: 400; }
-      .document-info { display: grid; grid-template-columns: 1fr 1fr; border-top: 1px solid #111; }
-      .document-info > div { min-width: 0; padding: 1mm 2mm; font-size: 10pt; line-height: 1.2; overflow-wrap: anywhere; }
-      .document-info > div:nth-child(odd) { border-right: 1px solid #111; }
-      .document-info > div:nth-child(-n+2) { border-bottom: 1px solid #111; }
-      .bulletin-table { width: 100%; border-collapse: collapse; table-layout: fixed; }
-      .bulletin-table th, .bulletin-table td { border: 1px solid #222; height: 10mm; padding: .5mm .25mm; text-align: center; vertical-align: middle; font-size: 12pt; font-weight: 400; line-height: 1.15; }
+      .bulletin-print-page { width: ${page.ancho}mm; max-width: 100%; height: calc(${page.alto}mm - 1mm); display: flex; flex-direction: column; break-after: page; page-break-after: always; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+      .bulletin-table { width: 100%; border-collapse: collapse; table-layout: fixed; flex-shrink: 0; }
+      .bulletin-table th, .bulletin-table td { border: 1px solid #202020; height: 5.7mm; padding: .15mm .3mm; text-align: center; vertical-align: middle; font-size: 9.5pt; font-weight: 400; line-height: 1; }
       .bulletin-table th { font-weight: 700; }
       .bulletin-table thead { display: table-header-group; }
       .bulletin-table tr { break-inside: avoid; page-break-inside: avoid; }
       .student-group { break-inside: avoid; page-break-inside: avoid; }
       .number-column { width: 3%; }
-      .name-column { width: var(--name-width); }
-      .summary-column { width: 6%; }
-      .note-column { width: calc((100% - 3% - var(--name-width) - 6%) / var(--note-columns)); }
-      .number-head, .name-head { background: #fff; font-size: 10pt; }
-      .trimester-head { height: 8mm !important; font-size: 11pt !important; }
-      .subject-head, th.term-average { height: 9mm !important; padding: .5mm 0; }
-      .subject-head span, th.term-average span { display: inline-block; font-size: 9pt; white-space: nowrap; }
+      .name-column { width: 35%; }
+      .average-column, .summary-column { width: 7%; }
+      .note-column { width: calc(55% / ${SUBJECTS.length}); }
+      .bulletin-table .record-heading { padding: 0; height: auto; }
+      .brand-top { display: flex; align-items: center; justify-content: space-between; gap: 3mm; background: #087B2B; color: #fff; padding: 1.4mm 1.6mm; font-size: 10pt; font-weight: 700; text-align: left; }
+      .brand-top span { white-space: nowrap; }
+      .brand-top span:last-child { font-size: 8pt; }
+      .record-meta { display: grid; grid-template-columns: 1.4fr 1.3fr .8fr; font-size: 7.5pt; text-align: left; }
+      .record-meta > div { display: flex; align-items: baseline; gap: 1mm; min-width: 0; padding: 1.1mm 1.4mm; border-top: 1px solid #202020; }
+      .record-meta .wide-field { grid-column: span 2; border-right: 1px solid #202020; }
+      .record-meta strong { flex-shrink: 0; }
+      .record-meta span { min-width: 0; overflow-wrap: anywhere; font-weight: 400; }
+      .bulletin-table .school-block { padding: 1mm; background: #fff; }
+      .school-block span, .school-block strong { display: block; font-size: 8pt; line-height: 1.15; }
+      .school-block strong { font-size: 9pt; }
+      .school-block img { display: block; width: 26mm; height: 26mm; object-fit: contain; margin: .7mm auto; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+      .bulletin-table .grade-group { height: 6mm; background: #f8dfc2; font-size: 8pt; }
+      .bulletin-table .subject-head { height: 34mm; padding: 1mm 0; background: #fff7ed; }
+      .subject-head span, .term-average-head span, .summary-head span, .trimester-label-head span { display: inline-block; writing-mode: vertical-rl; transform: rotate(180deg); font-size: 8pt; font-weight: 700; white-space: nowrap; line-height: 1; }
+      .term-average-head { background: #fde7a8; }
+      .summary-head { background: #dff2c6; }
+      .trimester-label-head { background: #f5f5f5; }
+      .bulletin-table .number-head, .bulletin-table .name-head { height: 4.2mm; background: #fff; font-size: 8pt; }
+      .bulletin-table .name-head { text-align: left; padding-left: 1mm; }
+      .bulletin-table .thin-header { height: 4.2mm; background: #f8f8f8; }
       .term-t1 { background: #fff; }
-      .term-t2 { background: #f7f7f7; }
-      .term-t3 { background: #f2f7f2; }
-      .term-average { background: #fde7c8; }
+      .term-t2 { background: #f6f6f6; }
+      .term-t3 { background: #edf5ed; }
+      .bulletin-table .term-average { background: #fff3cd; font-weight: 700; }
       .term-start { border-left-width: 1.6px !important; }
-      .summary-head { background: #dbeafe; padding: 0; }
-      .summary-head span { display: block; font-size: 9pt; line-height: 1.2; overflow-wrap: normal; }
-      .summary-cell { background: #e8f2ff; font-weight: 600 !important; }
-      .student-name { padding-left: 1.2mm !important; text-align: left !important; white-space: normal; overflow-wrap: anywhere; font-size: 11.5pt !important; }
+      .bulletin-table .summary-cell { background: #e7f7df; font-weight: 700; }
+      .bulletin-table .student-name { padding: .6mm 1mm; text-align: left; white-space: normal; overflow-wrap: anywhere; font-size: 9pt; line-height: 1.1; }
       .bulletin-table td.three-digit { padding-left: 0; padding-right: 0; }
-      :is(.terms-2, .terms-3) .trimester-column { width: 6%; }
-      :is(.terms-2, .terms-3) .summary-column { width: 7%; }
-      :is(.terms-2, .terms-3) .note-column { width: calc((100% - 3% - 30% - 6% - 7%) / var(--note-columns)); }
-      :is(.terms-2, .terms-3) .bulletin-table td, .bulletin-table .trimester-label { height: 7mm; }
-      .bulletin-table .trimester-label-head { font-size: 9pt; }
+      :is(.terms-2, .terms-3) .name-column { width: 30%; }
+      :is(.terms-2, .terms-3) .trimester-column { width: 5%; }
+      :is(.terms-2, .terms-3) .note-column { width: calc(48% / ${SUBJECTS.length}); }
+      :is(.terms-2, .terms-3) .bulletin-table td, .bulletin-table .trimester-label { height: 3.8mm; }
       .student-group + .student-group { border-top: 1.6px solid #111; }
       .low-grade { color: #d71920; }
-      .signatures { display: grid; grid-template-columns: 1fr 1fr; gap: 15mm; padding: 8mm 6mm 1mm; text-align: center; break-inside: avoid; page-break-inside: avoid; }
-      .signatures span { display: block; width: 55mm; max-width: 100%; margin: 0 auto 1mm; border-top: 1px solid #111; }
-      .signatures strong { display: block; font-size: 10pt; }
-      .signatures small { display: block; margin-top: .7mm; font-size: 9pt; }
+      .period-key { margin: 1.5mm 0 0; font-size: 7.5pt; line-height: 1; flex-shrink: 0; }
+      .signatures { margin-top: auto; display: grid; grid-template-columns: 1fr 1fr; gap: 9mm; padding: 7mm 6mm 0; text-align: center; break-inside: avoid; page-break-inside: avoid; flex-shrink: 0; }
+      .signatures span { display: block; width: 48mm; max-width: 100%; margin: 0 auto 1mm; border-top: 1px solid #111; }
+      .signatures strong { display: block; font-size: 7.5pt; }
+      .signatures small { display: block; margin-top: .5mm; font-size: 7pt; }
       @media print { body { width: ${page.ancho}mm; } .bulletin-print-page:last-child { break-after: auto; page-break-after: auto; } }
-    </style></head><body>${sheets}<script>window.addEventListener("load",()=>{setTimeout(()=>{window.focus();window.print();},250);});</script></body></html>`;
+    </style></head><body>${sheets}<script>
+      function fitBulletinPages() {
+        const sheets = Array.from(document.querySelectorAll(".bulletin-print-page"));
+        for (let index = 0; index < sheets.length; index += 1) {
+          const sheet = sheets[index];
+          const table = sheet.querySelector(".bulletin-table");
+          const footer = sheet.querySelector(".signatures");
+          while (footer.getBoundingClientRect().bottom > sheet.getBoundingClientRect().bottom + 0.5 && table.tBodies.length > 1) {
+            let next = sheets[index + 1];
+            if (!next) {
+              next = sheet.cloneNode(true);
+              next.querySelectorAll("tbody").forEach((body) => body.remove());
+              sheet.after(next);
+              sheets.push(next);
+            }
+            const nextTable = next.querySelector(".bulletin-table");
+            nextTable.insertBefore(table.tBodies[table.tBodies.length - 1], nextTable.tBodies[0] || null);
+          }
+        }
+        sheets.forEach((sheet, index) => {
+          sheet.querySelector("[data-bulletin-pagination]").textContent = "GESTION: ${gestionActual()} · HOJA " + (index + 1) + " DE " + sheets.length;
+        });
+      }
+      window.addEventListener("beforeprint", fitBulletinPages);
+      window.addEventListener("load", async () => {
+        if (document.fonts?.ready) await document.fonts.ready;
+        fitBulletinPages();
+        document.documentElement.dataset.printReady = "true";
+        setTimeout(() => { window.focus(); window.print(); }, 250);
+      });
+    </script></body></html>`;
   const printWindow = window.open("", "_blank", "width=900,height=1200");
   if (!printWindow) {
     alert("El navegador bloqueó la ventana de impresión. Permite ventanas emergentes e intenta nuevamente.");

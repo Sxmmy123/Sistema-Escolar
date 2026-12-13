@@ -22,7 +22,7 @@ test("los cinco formatos incluyen el margen de anillado en todas las paginas", a
   assert.match(documents.asistencia, /grid-template-columns: minmax\(0, 2\.85fr\)/);
   assert.match(documents.notas, /width: 180\.9mm/);
   assert.match(documents.boletin, /width: 180\.9mm/);
-  assert.match(documents.boletin, /\.subject-head, th\.term-average \{ height: 9mm/);
+  assert.match(documents.boletin, /\.bulletin-table \.subject-head \{ height: 34mm/);
   assert.doesNotMatch(documents.boletin, /\.subject-head, \.term-average \{ height:/);
   assert.match(documents.informes, /margin: 0mm 20mm 0mm 25mm/);
 });
@@ -31,8 +31,8 @@ test("boletin usa letra legible, nombres completos y solo las filas de alumnos e
   const { boletin } = await documentosImpresionPrueba({ cantidad: 8, nombres: ["SOLIZ MORALES ALESSANDRO FABRICIO"] });
   assert.equal((boletin.match(/class="bulletin-print-page /g) || []).length, 1);
   assert.equal((boletin.match(/class="student-name"/g) || []).length, 8);
-  assert.match(boletin, /font-size: 12pt/);
-  assert.match(boletin, /font-size: 11\.5pt !important/);
+  assert.match(boletin, /font-size: 9\.5pt/);
+  assert.match(boletin, /\.bulletin-table \.student-name \{[^}]*font-size: 9pt/);
   assert.match(boletin, /font-family: Arial, sans-serif/);
   assert.doesNotMatch(boletin, /Arial Narrow/);
   assert.doesNotMatch(boletin, /td\.three-digit\s*\{[^}]*font-size/);
@@ -46,10 +46,10 @@ test("boletin usa letra legible, nombres completos y solo las filas de alumnos e
 
 test("boletin divide cursos grandes en hojas carta sin reducir la letra ni reiniciar la lista", async () => {
   const { boletin } = await documentosImpresionPrueba({ cantidad: 40 });
-  assert.equal((boletin.match(/class="bulletin-print-page /g) || []).length, 5);
+  assert.equal((boletin.match(/class="bulletin-print-page /g) || []).length, 3);
   assert.equal((boletin.match(/class="student-name"/g) || []).length, 40);
-  assert.match(boletin, /HOJA 5 DE 5/);
-  assert.match(boletin, /<td rowspan="3">9<\/td><td class="student-name" rowspan="3">ESTUDIANTE 09/);
+  assert.match(boletin, /HOJA 3 DE 3/);
+  assert.match(boletin, /<td rowspan="3">15<\/td><td class="student-name" rowspan="3">ESTUDIANTE 15/);
   assert.match(boletin, /<td rowspan="3">40<\/td><td class="student-name" rowspan="3">ESTUDIANTE 40/);
 });
 
@@ -73,7 +73,7 @@ test("uno o dos trimestres conservan carta vertical sin comprimir la tipografia"
     const { boletin } = await documentosImpresionPrueba({ cantidad: 23, trimestres });
     assert.match(boletin, /size: letter portrait/);
     assert.match(boletin, /width: 180\.9mm/);
-    const pages = trimestres.length === 1 ? 2 : 3;
+    const pages = 2;
     assert.equal((boletin.match(/class="bulletin-print-page /g) || []).length, pages);
     assert.equal((boletin.match(/class="student-name"/g) || []).length, 23);
     assert.ok(boletin.includes(`HOJA ${pages} DE ${pages}`));
@@ -89,7 +89,57 @@ test("dos trimestres mantienen sus etiquetas reales y el promedio acumulado", as
   assert.match(student, /term-t3">3°/);
   assert.doesNotMatch(student, /term-t2/);
   assert.match(student, /class="summary-cell" rowspan="2">70/);
-  assert.match(boletin, /PROM\. ACUM\./);
+  assert.match(boletin, /PROMEDIO ACUMULADO/);
+});
+
+test("boletin comparte el encabezado institucional, materias completas y firmas al pie del registro", async () => {
+  const { boletin } = await documentosImpresionPrueba({ cantidad: 16 });
+  assert.match(boletin, /class="record-heading"/);
+  assert.match(boletin, /class="brand-top"><span>BOLETIN CENTRALIZADOR/);
+  assert.match(boletin, /class="record-meta"/);
+  assert.match(boletin, /<strong>NIVEL:<\/strong>/);
+  assert.match(boletin, /<strong>MAESTRA\/O:<\/strong>/);
+  assert.match(boletin, /class="school-block"/);
+  assert.match(boletin, /width: 26mm; height: 26mm/);
+  for (const name of ["MATEMATICA", "CIENCIAS NATURALES", "EDUCACION FISICA", "TECNICA TECNOLOGICA"]) {
+    assert.ok(boletin.includes(`<th class="subject-head"><span>${name}</span></th>`));
+  }
+  assert.doesNotMatch(boletin, /<span>(?:MAT|CNA|EFD|TT)<\/span>/);
+  assert.match(boletin, /height: calc\(259\.4mm - 1mm\)/);
+  assert.match(boletin, /\.signatures \{ margin-top: auto;/);
+  assert.match(boletin, /document\.fonts\?\.ready/);
+  assert.match(boletin, /dataset\.printReady = "true"/);
+  assert.match(boletin, /beforeprint", fitBulletinPages/);
+  assert.match(boletin, /table\.tBodies\.length > 1/);
+});
+
+test("boletin resuelve el escudo con la base relativa de GitHub Pages", async () => {
+  const { boletin } = await documentosImpresionPrueba({
+    cantidad: 1, baseUrl: "./", ubicacion: "https://sxmmy123.github.io/Sistema-Escolar/#/docente/boletin"
+  });
+  assert.match(boletin, /src="https:\/\/sxmmy123\.github\.io\/Sistema-Escolar\/images\/logo-nueva-bolivia\.png"/);
+  assert.doesNotMatch(boletin, /github\.io\.\/images/);
+});
+
+test("un trimestre imprime solo su promedio sin duplicarlo en otra columna", async () => {
+  const { boletin } = await documentosImpresionPrueba({ cantidad: 1, trimestres: ["t2"], notasPorTrimestre: { t2: 87 } });
+  const student = boletin.match(/<tbody class="student-group">([\s\S]*?)<\/tbody>/)[1];
+  assert.equal((student.match(/<td[ >]/g) || []).length, 12);
+  assert.match(student, /class="term-average term-t2">87/);
+  assert.doesNotMatch(student, /summary-cell|trimester-label|rowspan/);
+  assert.match(boletin, /<th colspan="12" class="record-heading">/);
+  assert.match(boletin, /2DO TRIMESTRE · CALIFICACIONES \/100/);
+});
+
+test("boletin pagina uno y dos trimestres sin perder alumnos ni reiniciar numeros", async () => {
+  for (const [trimestres, inicioSegundaHoja] of [[["t2"], 21], [["t1", "t3"], 21]]) {
+    const { boletin } = await documentosImpresionPrueba({ cantidad: 41, trimestres });
+    const pages = [...boletin.matchAll(/<section class="bulletin-print-page [\s\S]*?<\/section>/g)].map((match) => match[0]);
+    assert.equal(pages.length, 3);
+    assert.equal((boletin.match(/class="student-name"/g) || []).length, 41);
+    assert.ok(pages[1].includes(`>${inicioSegundaHoja}</td><td class="student-name"`));
+    assert.ok(pages[2].includes('>41</td><td class="student-name"'));
+  }
 });
 
 test("registro conserva su tabla en carta vertical y aprovecha parte del ancho de nombres para las notas", async () => {
